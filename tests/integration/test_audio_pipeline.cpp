@@ -6,32 +6,43 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QHostAddress>
 #include <QMediaDevices>
+#include <QUdpSocket>
 
 #include "AudioFrameCaptureStage.h"
+#include "AudioRtpPayloaderStage.h"
 #include "EncodedAudioPacket.h"
 #include "MicrophoneIODevice.h"
 #include "OpusEncoderStage.h"
 #include "Pipeline.h"
 #include "RawAudioFrame.h"
+#include "RtpPacket.h"
+#include "UdpSenderStage.h"
 
 using namespace core::pipeline;
 using namespace core::audio;
+using namespace core::network;
 
 static constexpr std::uint32_t sampleRate      = 48'000;
 static constexpr std::uint32_t channelCount    = 2;
 static constexpr std::uint32_t frameDurationMs = 20;
 static constexpr std::uint32_t bitrateKbps     = 64;
+static constexpr std::uint16_t audioUdpPort    = 5'006;
 
-/// Verifies chained Audio Pipeline: MicrophoneIODevice -> AudioFrameCaptureStage -> OpusEncoderStage -> Signal.
+/// Verifies complete audio pipeline: Mic -> Capture -> Opus -> rtpopuspay -> UDP Transmission.
 int main(int argc, char* argv[]) {
     QCoreApplication app(argc, argv);
 
     const auto audioInputs = QMediaDevices::audioInputs();
     if (audioInputs.isEmpty()) {
-        std::cout << "No audio inputs found. Skipping integration test." << std::endl;
+        std::cout << "No audio inputs found. Skipping audio RTP streaming test." << std::endl;
         return 0;
     }
+
+    // Set up local receiver socket to verify UDP wire reception
+    QUdpSocket rxSocket;
+    assert(rxSocket.bind(QHostAddress::LocalHost, audioUdpPort));
 
     AudioFrameFormat audioFormat{
         .sampleRate      = sampleRate,
@@ -50,37 +61,66 @@ int main(int argc, char* argv[]) {
         .bitrateKbps  = bitrateKbps
     };
 
-    // Construct full pipeline chain: AudioCapture -> OpusEncoder
-    auto capturePipe = makePipeline<QIODevice*, RawAudioFrame>(AudioFrameCaptureStage{audioFormat});
-    auto audioTransmitterPipe = capturePipe.then<EncodedAudioPacket>(OpusEncoderStage{encConfig});
+    AudioRtpConfig rtpConfig{
+        .payloadTypeOpus = 98,
+        .payloadTypePcmu = 0,
+        .ssrc            = 0x50607080
+    };
 
-    size_t encodedPacketsReceived = 0;
-    audioTransmitterPipe.setOutputListener([&encodedPacketsReceived](const EncodedAudioPacket& packet) {
-        if (packet.isValid() && packet.codec() == AudioCodecType::Opus) {
-            ++encodedPacketsReceived;
-        }
+    UdpTransportConfig udpConfig{
+        .destinationIp   = "127.0.0.1",
+        .destinationPort = audioUdpPort
+    };
+
+    // Construct full end-to-end pipeline:
+    // AudioCapture -> OpusEncoder -> rtpopuspay -> UDP Sender
+    auto capturePipe = makePipeline<QIODevice*, RawAudioFrame>(AudioFrameCaptureStage{audioFormat});
+    auto encoderPipe = capturePipe.then<EncodedAudioPacket>(OpusEncoderStage{encConfig});
+    auto payloaderPipe = encoderPipe.then<std::vector<RtpPacket>>(AudioRtpPayloaderStage{rtpConfig});
+    auto fullStreamerPipe = payloaderPipe.then<size_t>(UdpSenderStage{udpConfig});
+
+    size_t totalBytesTransmitted = 0;
+    fullStreamerPipe.setOutputListener([&totalBytesTransmitted](const size_t& bytesSent) {
+        totalBytesTransmitted += bytesSent;
     });
 
     const size_t frameBytes = audioFormat.expectedFrameBytes();
     QElapsedTimer timer;
     timer.start();
 
-    // Pump Qt events and stream through pipeline until live Opus packet is produced
-    while (timer.elapsed() < 4000 && encodedPacketsReceived == 0) {
+    size_t rtpPacketsReceivedOnSocket = 0;
+
+    while (timer.elapsed() < 4000 && rtpPacketsReceivedOnSocket == 0) {
         app.processEvents();
 
         if (micDevice.bytesAvailable() >= static_cast<qint64>(frameBytes)) {
-            audioTransmitterPipe.process(&micDevice);
+            fullStreamerPipe.process(&micDevice);
+        }
+
+        while (rxSocket.hasPendingDatagrams()) {
+            QByteArray datagram;
+            datagram.resize(static_cast<int>(rxSocket.pendingDatagramSize()));
+            rxSocket.readDatagram(datagram.data(), datagram.size());
+
+            std::vector<uint8_t> wireBytes(datagram.begin(), datagram.end());
+            auto rtp = RtpPacket::fromRawBytes(wireBytes);
+
+            assert(rtp.isValid());
+            assert(rtp.payloadType() == 98);
+            assert(rtp.ssrc() == 0x50607080);
+            ++rtpPacketsReceivedOnSocket;
         }
 
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
 
     micDevice.close();
+    rxSocket.close();
 
-    std::cout << "Transmitter Pipeline live encoded Opus packets: " << encodedPacketsReceived << std::endl;
-    assert(encodedPacketsReceived > 0);
+    std::cout << "Total RTP Audio bytes sent over UDP: " << totalBytesTransmitted << std::endl;
+    std::cout << "Valid RTP audio packets verified on socket: " << rtpPacketsReceivedOnSocket << std::endl;
+    assert(rtpPacketsReceivedOnSocket > 0);
 
-    std::cout << "Pipeline integration test: Microphone -> Capture -> OpusEncoder passed!" << std::endl;
+    std::cout << "Integration test: Microphone -> Opus -> rtpopuspay -> UDP passed!" << std::endl;
     return 0;
 }
