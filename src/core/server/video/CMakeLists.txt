@@ -2,6 +2,8 @@
 add_library(core_server_video STATIC
     CameraIODevice.h
     CameraIODevice.cpp
+    FileVideoDevice.h
+    FileVideoDevice.cpp
     VideoFrameCaptureStage.h
     IVideoEncoderStage.h
     GstEncoderEngine.h

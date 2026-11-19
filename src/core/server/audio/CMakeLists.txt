@@ -2,6 +2,8 @@
 add_library(core_server_audio STATIC
     MicrophoneIODevice.h
     MicrophoneIODevice.cpp
+    FileAudioDevice.h
+    FileAudioDevice.cpp
     AudioFrameCaptureStage.h
     IAudioEncoderStage.h
     GstAudioEncoderEngine.h
