@@ -71,7 +71,7 @@ auto GstAudioEncoderEngine::encodeFrame(const uint8_t* rawData, size_t size, uin
 
 /// Builds GStreamer element chain.
 void GstAudioEncoderEngine::buildPipeline(const char* enc, uint32_t rate, uint32_t ch, uint32_t bitrate) {
-    std::string pipeStr = "appsrc name=src is-live=true format=time caps=audio/x-raw,format=S16LE,layout=interleaved,rate=";
+    std::string pipeStr = "appsrc name=src is-live=true do-timestamp=true format=time caps=audio/x-raw,format=S16LE,layout=interleaved,rate=";
     pipeStr += std::to_string(rate) + ",channels=" + std::to_string(ch) + " ! ";
     pipeStr += "audioconvert ! ";
 
@@ -83,7 +83,7 @@ void GstAudioEncoderEngine::buildPipeline(const char* enc, uint32_t rate, uint32
         pipeStr += "mulawenc name=enc ! ";
     }
 
-    pipeStr += "appsink name=sink emit-signals=false sync=false";
+    pipeStr += "appsink name=sink emit-signals=false sync=false drop=true max-buffers=5";
 
     GError* error = nullptr;
     m_pipeline = gst_parse_launch(pipeStr.c_str(), &error);

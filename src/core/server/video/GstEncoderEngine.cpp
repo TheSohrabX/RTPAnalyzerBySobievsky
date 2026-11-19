@@ -73,18 +73,19 @@ auto GstEncoderEngine::encodeFrame(const uint8_t* rawData, size_t size, uint64_t
 
 /// Builds GStreamer element chain.
 void GstEncoderEngine::buildPipeline(const char* enc, uint32_t w, uint32_t h, uint32_t fps, uint32_t bitrate) {
-    std::string pipeStr = "appsrc name=src is-live=true format=time caps=video/x-raw,format=RGB,width=";
+    std::string pipeStr = "appsrc name=src is-live=true do-timestamp=true format=time caps=video/x-raw,format=RGB,width=";
     pipeStr += std::to_string(w) + ",height=" + std::to_string(h) + ",framerate=" + std::to_string(fps) + "/1 ! ";
     pipeStr += "videoconvert ! ";
 
     if (std::string(enc) == "x264enc") {
-        pipeStr += "x264enc name=enc tune=zerolatency speed-preset=ultrafast bitrate=" + std::to_string(bitrate) + " ! ";
+        pipeStr += "x264enc name=enc tune=zerolatency speed-preset=ultrafast key-int-max=" + std::to_string(fps) +
+                   " bitrate=" + std::to_string(bitrate) + " ! ";
         pipeStr += "video/x-h264,stream-format=byte-stream ! ";
     } else {
         pipeStr += "vp8enc name=enc deadline=1 target-bitrate=" + std::to_string(bitrate * 1000) + " ! ";
     }
 
-    pipeStr += "appsink name=sink emit-signals=false sync=false";
+    pipeStr += "appsink name=sink emit-signals=false sync=false drop=true max-buffers=2";
 
     GError* error = nullptr;
     m_pipeline = gst_parse_launch(pipeStr.c_str(), &error);

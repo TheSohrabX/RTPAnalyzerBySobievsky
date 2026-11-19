@@ -6,7 +6,10 @@ namespace core::network {
 VideoRtpPayloaderStage::VideoRtpPayloaderStage(VideoRtpConfig config)
     : m_config{config},
       m_h264Engine{std::make_unique<GstRtpPayloaderEngine>(
-          "rtph264pay", "video/x-h264,stream-format=byte-stream,alignment=au", config.payloadTypeH264, config.ssrc)},
+          "rtph264pay config-interval=-1",
+          "video/x-h264,stream-format=byte-stream,alignment=au",
+          config.payloadTypeH264,
+          config.ssrc)},
       m_vp8Engine{std::make_unique<GstRtpPayloaderEngine>(
           "rtpvp8pay", "video/x-vp8", config.payloadTypeVp8, config.ssrc)} {
 }

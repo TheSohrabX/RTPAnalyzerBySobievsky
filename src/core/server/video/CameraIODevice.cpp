@@ -90,9 +90,17 @@ void CameraIODevice::onVideoFrameChanged(const QVideoFrame& frame) {
         image = image.scaled(m_config.width, m_config.height, Qt::IgnoreAspectRatio, Qt::FastTransformation);
     }
 
+    const auto frameBytes = static_cast<qsizetype>(image.sizeInBytes());
+
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_frameBuffer.append(reinterpret_cast<const char*>(image.constBits()), image.sizeInBytes());
+
+        // Keep buffer bounded to at most 2 frames to eliminate latency drift
+        if (m_frameBuffer.size() > frameBytes * 2) {
+            m_frameBuffer.clear();
+        }
+
+        m_frameBuffer.append(reinterpret_cast<const char*>(image.constBits()), frameBytes);
     }
 
     emit readyRead();

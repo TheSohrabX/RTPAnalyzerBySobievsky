@@ -81,9 +81,9 @@ auto GstRtpPayloaderEngine::packetize(const uint8_t* data, size_t size, uint64_t
 
 /// Builds GStreamer element chain.
 void GstRtpPayloaderEngine::buildPipeline(const char* payloader, const char* caps, uint8_t pt, uint32_t ssrc) {
-    std::string pipeStr = "appsrc name=src is-live=true format=time caps=" + std::string(caps) + " ! ";
+    std::string pipeStr = "appsrc name=src is-live=true do-timestamp=true format=time caps=" + std::string(caps) + " ! ";
     pipeStr += std::string(payloader) + " name=pay pt=" + std::to_string(pt) + " ssrc=" + std::to_string(ssrc) + " ! ";
-    pipeStr += "appsink name=sink emit-signals=false sync=false";
+    pipeStr += "appsink name=sink emit-signals=false sync=false drop=true max-buffers=5";
 
     GError* error = nullptr;
     m_pipeline = gst_parse_launch(pipeStr.c_str(), &error);

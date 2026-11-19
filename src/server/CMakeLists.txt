@@ -24,3 +24,26 @@ target_link_libraries(server_core PUBLIC
 )
 
 add_subdirectory(gui)
+add_subdirectory(qml)
+
+# Server Application Executable
+add_executable(rtp_streamer_server
+    main.cpp
+)
+
+target_compile_features(rtp_streamer_server PUBLIC cxx_std_20)
+
+target_link_libraries(rtp_streamer_server PRIVATE
+    server_core
+    server_gui
+    server_qml
+    server_qmlplugin
+    server_guiplugin
+    server_qmlplugin_init
+    server_guiplugin_init
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Quick
+    Qt6::Qml
+    Qt6::QuickControls2
+)

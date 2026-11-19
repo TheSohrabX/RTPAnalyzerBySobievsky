@@ -17,3 +17,9 @@ target_link_libraries(server_gui PUBLIC
     Qt6::Qml
     server_core
 )
+
+qt_add_qml_module(server_gui
+    URI "App.Server.Gui"
+    VERSION 1.0
+    OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml/App/Server/Gui"
+)

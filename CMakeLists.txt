@@ -14,6 +14,13 @@ endif()
 find_package(Qt6 6.12 REQUIRED COMPONENTS Core Quick QuickControls2 Multimedia Network)
 qt_standard_project_setup(REQUIRES 6.12)
 
+# Set QML import path for Qt Creator code model and tooling
+list(APPEND QML_IMPORT_PATH
+    "${CMAKE_BINARY_DIR}/qml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+set(QML_IMPORT_PATH "${QML_IMPORT_PATH}" CACHE STRING "Qt Creator QML import paths" FORCE)
+
 # Ensure uniform C++ module compiler flags across all targets
 add_compile_options(-pthread -mms-bitfields)
 
