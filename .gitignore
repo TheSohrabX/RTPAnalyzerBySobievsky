@@ -54,3 +54,14 @@ compile_commands.json
 *creator.user*
 
 *_qmlcache.qrc
+
+# Antigravity and Agent rules
+AGENTS.md
+.agents/
+
+# QtCreator internal folders
+.qtcreator/
+
+# Build folders
+build/
+
