@@ -1,1 +1,3 @@
-# Unit Tests CMakeLists
+add_executable(unit_test_pipeline test_pipeline.cpp)
+target_link_libraries(unit_test_pipeline PRIVATE core_network)
+add_test(NAME unit_test_pipeline COMMAND unit_test_pipeline)
