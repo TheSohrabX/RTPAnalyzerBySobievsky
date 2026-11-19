@@ -22,3 +22,5 @@ target_link_libraries(server_core PUBLIC
     Qt6::Core
     Qt6::Network
 )
+
+add_subdirectory(gui)
