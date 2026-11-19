@@ -2,3 +2,7 @@
 add_executable(unit_test_pipeline test_pipeline.cpp)
 target_link_libraries(unit_test_pipeline PRIVATE core_shared_utils)
 add_test(NAME unit_test_pipeline COMMAND unit_test_pipeline)
+
+add_executable(unit_test_rtcp_packet test_rtcp_packet.cpp)
+target_link_libraries(unit_test_rtcp_packet PRIVATE core_shared_network)
+add_test(NAME unit_test_rtcp_packet COMMAND unit_test_rtcp_packet)

@@ -8,6 +8,8 @@ add_library(core_server_network STATIC
     AudioRtpPayloaderStage.cpp
     UdpSenderStage.h
     UdpSenderStage.cpp
+    RtcpSenderSession.h
+    RtcpSenderSession.cpp
 )
 
 target_compile_features(core_server_network PUBLIC cxx_std_20)

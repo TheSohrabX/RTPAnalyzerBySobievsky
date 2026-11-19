@@ -2,6 +2,8 @@
 add_library(core_shared_network STATIC
     RtpPacket.h
     RtpPacket.cpp
+    RtcpPacket.h
+    RtcpPacket.cpp
 )
 
 target_compile_features(core_shared_network PUBLIC cxx_std_20)
@@ -13,4 +15,5 @@ target_include_directories(core_shared_network PUBLIC
 target_link_libraries(core_shared_network PUBLIC
     Qt6::Core
     Qt6::Network
+    ws2_32
 )
