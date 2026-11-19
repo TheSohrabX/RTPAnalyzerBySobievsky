@@ -47,6 +47,9 @@ private:
     /// Initializes QAudioSource with format.
     void initializeAudioSource();
 
+    /// Handles incoming PCM audio chunk from capture device.
+    void handleAudioChunk();
+
     AudioFrameFormat m_config{};
     QAudioSource* m_audioSource{nullptr};
     QIODevice* m_sourceDevice{nullptr};

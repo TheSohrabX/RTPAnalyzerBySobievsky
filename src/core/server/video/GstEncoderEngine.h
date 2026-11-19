@@ -37,6 +37,7 @@ private:
     GstAppSrc* m_appSrc{nullptr};
     GstAppSink* m_appSink{nullptr};
     GstElement* m_encoderElement{nullptr};
+    uint32_t m_fps{30};
     bool m_operational{false};
 };
 

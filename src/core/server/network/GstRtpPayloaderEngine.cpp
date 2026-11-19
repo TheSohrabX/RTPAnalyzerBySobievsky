@@ -51,39 +51,52 @@ auto GstRtpPayloaderEngine::packetize(const uint8_t* data, size_t size, uint64_t
     GstBuffer* inBuffer = gst_buffer_new_allocate(nullptr, size, nullptr);
     gst_buffer_fill(inBuffer, 0, data, size);
     GST_BUFFER_PTS(inBuffer) = ptsUs * 1000;
+    GST_BUFFER_DTS(inBuffer) = ptsUs * 1000;
 
-    if (gst_app_src_push_buffer(m_appSrc, inBuffer) != GST_FLOW_OK) {
-        return packets;
-    }
-
-    while (true) {
-        GstSample* sample = gst_app_sink_try_pull_sample(m_appSink, 10 * GST_MSECOND);
-        if (!sample) {
-            break;
-        }
-
-        GstBuffer* outBuffer = gst_sample_get_buffer(sample);
-        GstMapInfo map;
-        gst_buffer_map(outBuffer, &map, GST_MAP_READ);
-
-        std::vector<uint8_t> rtpBytes(map.data, map.data + map.size);
-        gst_buffer_unmap(outBuffer, &map);
-        gst_sample_unref(sample);
-
-        auto parsed = RtpPacket::fromRawBytes(rtpBytes);
-        if (parsed.isValid()) {
-            packets.push_back(std::move(parsed));
-        }
+    if (gst_app_src_push_buffer(m_appSrc, inBuffer) == GST_FLOW_OK) {
+        pullRtpPackets(packets);
     }
 
     return packets;
 }
 
+/// Drains all available RTP packets from appsink.
+void GstRtpPayloaderEngine::pullRtpPackets(std::vector<RtpPacket>& packets) {
+    GstClockTime timeout = 10 * GST_MSECOND;
+
+    while (true) {
+        GstSample* sample = gst_app_sink_try_pull_sample(m_appSink, timeout);
+
+        if (!sample) {
+            break;
+        }
+
+        timeout = 0;
+        auto parsed = RtpPacket::fromRawBytes(extractSampleBytes(sample));
+
+        if (parsed.isValid()) {
+            packets.push_back(std::move(parsed));
+        }
+    }
+}
+
+/// Extracts raw bytes from GStreamer sample.
+auto GstRtpPayloaderEngine::extractSampleBytes(GstSample* sample) -> std::vector<uint8_t> {
+    GstBuffer* outBuffer = gst_sample_get_buffer(sample);
+    GstMapInfo map;
+    gst_buffer_map(outBuffer, &map, GST_MAP_READ);
+    std::vector<uint8_t> rtpBytes(map.data, map.data + map.size);
+    gst_buffer_unmap(outBuffer, &map);
+    gst_sample_unref(sample);
+    return rtpBytes;
+}
+
 /// Builds GStreamer element chain.
 void GstRtpPayloaderEngine::buildPipeline(const char* payloader, const char* caps, uint8_t pt, uint32_t ssrc) {
-    std::string pipeStr = "appsrc name=src is-live=true do-timestamp=true format=time caps=" + std::string(caps) + " ! ";
-    pipeStr += std::string(payloader) + " name=pay pt=" + std::to_string(pt) + " ssrc=" + std::to_string(ssrc) + " ! ";
-    pipeStr += "appsink name=sink emit-signals=false sync=false drop=true max-buffers=5";
+    std::string pipeStr = "appsrc name=src is-live=true format=time caps=" + std::string(caps) + " ! ";
+    pipeStr += std::string(payloader) + " name=pay pt=" + std::to_string(pt) + " ssrc=" + std::to_string(ssrc);
+    pipeStr += " timestamp-offset=0 ! ";
+    pipeStr += "appsink name=sink emit-signals=false sync=false drop=false max-buffers=0";
 
     GError* error = nullptr;
     m_pipeline = gst_parse_launch(pipeStr.c_str(), &error);

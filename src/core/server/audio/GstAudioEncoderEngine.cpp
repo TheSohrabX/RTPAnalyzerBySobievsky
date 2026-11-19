@@ -48,6 +48,8 @@ auto GstAudioEncoderEngine::encodeFrame(const uint8_t* rawData, size_t size, uin
     GstBuffer* inBuffer = gst_buffer_new_allocate(nullptr, size, nullptr);
     gst_buffer_fill(inBuffer, 0, rawData, size);
     GST_BUFFER_PTS(inBuffer) = ptsUs * 1000;
+    GST_BUFFER_DTS(inBuffer) = ptsUs * 1000;
+    GST_BUFFER_DURATION(inBuffer) = 20 * GST_MSECOND;
 
     if (gst_app_src_push_buffer(m_appSrc, inBuffer) != GST_FLOW_OK) {
         return std::nullopt;
@@ -71,7 +73,7 @@ auto GstAudioEncoderEngine::encodeFrame(const uint8_t* rawData, size_t size, uin
 
 /// Builds GStreamer element chain.
 void GstAudioEncoderEngine::buildPipeline(const char* enc, uint32_t rate, uint32_t ch, uint32_t bitrate) {
-    std::string pipeStr = "appsrc name=src is-live=true do-timestamp=true format=time caps=audio/x-raw,format=S16LE,layout=interleaved,rate=";
+    std::string pipeStr = "appsrc name=src is-live=true format=time caps=audio/x-raw,format=S16LE,layout=interleaved,rate=";
     pipeStr += std::to_string(rate) + ",channels=" + std::to_string(ch) + " ! ";
     pipeStr += "audioconvert ! ";
 
@@ -79,11 +81,11 @@ void GstAudioEncoderEngine::buildPipeline(const char* enc, uint32_t rate, uint32
         pipeStr += "audioresample ! ";
         pipeStr += "opusenc name=enc bitrate=" + std::to_string(bitrate * 1000) + " audio-type=generic ! ";
     } else {
-        pipeStr += "audioresample ! ";
+        pipeStr += "audioresample ! audioconvert ! audio/x-raw,format=S16LE,rate=8000,channels=1 ! ";
         pipeStr += "mulawenc name=enc ! ";
     }
 
-    pipeStr += "appsink name=sink emit-signals=false sync=false drop=true max-buffers=5";
+    pipeStr += "appsink name=sink emit-signals=false sync=false drop=false max-buffers=10";
 
     GError* error = nullptr;
     m_pipeline = gst_parse_launch(pipeStr.c_str(), &error);

@@ -23,20 +23,31 @@ auto MicrophoneIODevice::open(OpenMode mode) -> bool {
         m_sourceDevice = m_audioSource->start();
 
         if (m_sourceDevice) {
-            connect(m_sourceDevice, &QIODevice::readyRead, this, [this]() {
-                const QByteArray chunk = m_sourceDevice->readAll();
-                if (!chunk.isEmpty()) {
-                    {
-                        std::lock_guard<std::mutex> lock(m_mutex);
-                        m_audioBuffer.append(chunk);
-                    }
-                    emit readyRead();
-                }
-            });
+            connect(m_sourceDevice, &QIODevice::readyRead, this, &MicrophoneIODevice::handleAudioChunk);
         }
     }
 
     return QIODevice::open(mode);
+}
+
+/// Handles incoming PCM audio chunk from capture device.
+void MicrophoneIODevice::handleAudioChunk() {
+    const QByteArray chunk = m_sourceDevice->readAll();
+
+    if (!chunk.isEmpty()) {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            const auto maxAllowed = static_cast<qsizetype>(m_config.expectedFrameBytes() * 3);
+
+            if (m_audioBuffer.size() > maxAllowed) {
+                m_audioBuffer.clear();
+            }
+
+            m_audioBuffer.append(chunk);
+        }
+
+        emit readyRead();
+    }
 }
 
 /// Closes the device and stops recording.

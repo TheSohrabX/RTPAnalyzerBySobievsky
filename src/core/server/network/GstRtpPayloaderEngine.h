@@ -38,6 +38,12 @@ private:
     /// Builds GStreamer element chain.
     void buildPipeline(const char* payloader, const char* capsStr, uint8_t pt, uint32_t ssrc);
 
+    /// Drains all available RTP packets from appsink.
+    void pullRtpPackets(std::vector<RtpPacket>& packets);
+
+    /// Extracts raw bytes from GStreamer sample.
+    static auto extractSampleBytes(GstSample* sample) -> std::vector<uint8_t>;
+
     GstElement* m_pipeline{nullptr};
     GstAppSrc* m_appSrc{nullptr};
     GstAppSink* m_appSink{nullptr};

@@ -55,6 +55,12 @@ if "%AUDIO_CODEC%"=="" set "AUDIO_CODEC=%DEFAULT_ACODEC%"
 set /p "NETWORK_CACHING=Enter network caching in ms (latency buffer) [%DEFAULT_CACHING%]: "
 if "%NETWORK_CACHING%"=="" set "NETWORK_CACHING=%DEFAULT_CACHING%"
 
+:: Determine RTP payload type for video (H264 = 96, VP8 = 97)
+set "VIDEO_PT=96"
+if /i "%VIDEO_CODEC%"=="VP8" (
+    set "VIDEO_PT=97"
+)
+
 :: Determine RTP clock rate and payload type for audio
 set "AUDIO_RATE=48000/2"
 set "AUDIO_PT=98"
@@ -72,10 +78,10 @@ set "SDP_FILE=%~dp0generated_stream.sdp"
     echo s=RTP Live Stream
     echo c=IN IP4 %TARGET_IP%
     echo t=0 0
-    echo m=video %VIDEO_PORT% RTP/AVP 96
-    echo a=rtpmap:96 %VIDEO_CODEC%/90000
-    echo m=audio %AUDIO_PORT% RTP/AVP %AUDIO_PT%
-    echo a=rtpmap:%AUDIO_PT% %AUDIO_CODEC%/%AUDIO_RATE%
+    echo m=video %VIDEO_PORT% RTP/AVP !VIDEO_PT!
+    echo a=rtpmap:!VIDEO_PT! %VIDEO_CODEC%/90000
+    echo m=audio %AUDIO_PORT% RTP/AVP !AUDIO_PT!
+    echo a=rtpmap:!AUDIO_PT! %AUDIO_CODEC%/%AUDIO_RATE%
 ) > "%SDP_FILE%"
 
 echo.

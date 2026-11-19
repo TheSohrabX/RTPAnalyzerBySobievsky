@@ -65,6 +65,9 @@ private:
     /// Configures QCamera and formats.
     void initializeCamera();
 
+    /// Stores the latest complete raw frame in the buffer.
+    void storeLatestFrame(const QImage& img);
+
     CameraDeviceConfig m_config{};
     QCamera* m_camera{nullptr};
     QMediaCaptureSession* m_session{nullptr};

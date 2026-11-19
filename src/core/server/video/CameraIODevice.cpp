@@ -80,30 +80,29 @@ void CameraIODevice::onVideoFrameChanged(const QVideoFrame& frame) {
     }
 
     QVideoFrame cloneFrame = frame;
-    QImage image = cloneFrame.toImage().convertToFormat(QImage::Format_RGB888);
+    QImage img = cloneFrame.toImage().convertToFormat(QImage::Format_RGB888);
 
-    if (image.isNull()) {
+    if (img.isNull()) {
         return;
     }
 
-    if (image.width() != m_config.width || image.height() != m_config.height) {
-        image = image.scaled(m_config.width, m_config.height, Qt::IgnoreAspectRatio, Qt::FastTransformation);
-    }
-
-    const auto frameBytes = static_cast<qsizetype>(image.sizeInBytes());
-
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-
-        // Keep buffer bounded to at most 2 frames to eliminate latency drift
-        if (m_frameBuffer.size() > frameBytes * 2) {
-            m_frameBuffer.clear();
-        }
-
-        m_frameBuffer.append(reinterpret_cast<const char*>(image.constBits()), frameBytes);
-    }
-
+    storeLatestFrame(img);
     emit readyRead();
+}
+
+/// Stores the latest complete raw frame in the buffer.
+void CameraIODevice::storeLatestFrame(const QImage& img) {
+    const bool needsScale = (img.width() != m_config.width || img.height() != m_config.height);
+    const QImage scaled = needsScale
+                              ? img.scaled(m_config.width, m_config.height, Qt::IgnoreAspectRatio, Qt::FastTransformation)
+                              : img;
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_frameBuffer.clear();
+
+    for (int y = 0; y < scaled.height(); ++y) {
+        m_frameBuffer.append(reinterpret_cast<const char*>(scaled.constScanLine(y)), m_config.width * 3);
+    }
 }
 
 /// Configures QCamera and formats.

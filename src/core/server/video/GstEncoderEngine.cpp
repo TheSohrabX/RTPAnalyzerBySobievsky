@@ -6,7 +6,8 @@
 namespace core::video {
 
 /// Constructs engine with given video parameters.
-GstEncoderEngine::GstEncoderEngine(const char* encoder, uint32_t w, uint32_t h, uint32_t fps, uint32_t bitrate) {
+GstEncoderEngine::GstEncoderEngine(const char* encoder, uint32_t w, uint32_t h, uint32_t fps, uint32_t bitrate)
+    : m_fps{fps} {
     if (!gst_is_initialized()) {
         gst_init(nullptr, nullptr);
     }
@@ -50,6 +51,8 @@ auto GstEncoderEngine::encodeFrame(const uint8_t* rawData, size_t size, uint64_t
     GstBuffer* inBuffer = gst_buffer_new_allocate(nullptr, size, nullptr);
     gst_buffer_fill(inBuffer, 0, rawData, size);
     GST_BUFFER_PTS(inBuffer) = ptsUs * 1000;
+    GST_BUFFER_DTS(inBuffer) = ptsUs * 1000;
+    GST_BUFFER_DURATION(inBuffer) = gst_util_uint64_scale_int(1, GST_SECOND, m_fps > 0 ? m_fps : 30);
 
     if (gst_app_src_push_buffer(m_appSrc, inBuffer) != GST_FLOW_OK) {
         return std::nullopt;
@@ -73,19 +76,20 @@ auto GstEncoderEngine::encodeFrame(const uint8_t* rawData, size_t size, uint64_t
 
 /// Builds GStreamer element chain.
 void GstEncoderEngine::buildPipeline(const char* enc, uint32_t w, uint32_t h, uint32_t fps, uint32_t bitrate) {
-    std::string pipeStr = "appsrc name=src is-live=true do-timestamp=true format=time caps=video/x-raw,format=RGB,width=";
+    std::string pipeStr = "appsrc name=src is-live=true format=time caps=video/x-raw,format=RGB,width=";
     pipeStr += std::to_string(w) + ",height=" + std::to_string(h) + ",framerate=" + std::to_string(fps) + "/1 ! ";
-    pipeStr += "videoconvert ! ";
+    pipeStr += "videoconvert ! video/x-raw,format=I420 ! ";
 
     if (std::string(enc) == "x264enc") {
         pipeStr += "x264enc name=enc tune=zerolatency speed-preset=ultrafast key-int-max=" + std::to_string(fps) +
                    " bitrate=" + std::to_string(bitrate) + " ! ";
-        pipeStr += "video/x-h264,stream-format=byte-stream ! ";
+        pipeStr += "video/x-h264,stream-format=byte-stream,profile=constrained-baseline ! ";
     } else {
-        pipeStr += "vp8enc name=enc deadline=1 target-bitrate=" + std::to_string(bitrate * 1000) + " ! ";
+        pipeStr += "vp8enc name=enc deadline=1 keyframe-max-dist=" + std::to_string(fps) +
+                   " target-bitrate=" + std::to_string(bitrate * 1000) + " ! ";
     }
 
-    pipeStr += "appsink name=sink emit-signals=false sync=false drop=true max-buffers=2";
+    pipeStr += "appsink name=sink emit-signals=false sync=false drop=false max-buffers=5";
 
     GError* error = nullptr;
     m_pipeline = gst_parse_launch(pipeStr.c_str(), &error);

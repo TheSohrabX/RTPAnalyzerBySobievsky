@@ -146,7 +146,11 @@ auto StreamerDaemon::startVideoPipeline() -> bool {
         ++m_videoPacketsSent;
 
         if (m_videoRtcp) {
-            m_videoRtcp->updateStreamStats(static_cast<uint32_t>(m_videoPacketsSent.load() * 3000),
+            const auto now = std::chrono::steady_clock::now().time_since_epoch();
+            const auto ptsUs = std::chrono::duration_cast<std::chrono::microseconds>(now).count();
+            const auto rtpTs = static_cast<uint32_t>((ptsUs * 90) / 1000);
+
+            m_videoRtcp->updateStreamStats(rtpTs,
                                            static_cast<uint32_t>(m_videoPacketsSent.load()),
                                            static_cast<uint32_t>(m_videoBytesSent.load()));
         }
@@ -222,7 +226,12 @@ auto StreamerDaemon::startAudioPipeline() -> bool {
         ++m_audioPacketsSent;
 
         if (m_audioRtcp) {
-            m_audioRtcp->updateStreamStats(static_cast<uint32_t>(m_audioPacketsSent.load() * 960),
+            const auto now = std::chrono::steady_clock::now().time_since_epoch();
+            const auto ptsUs = std::chrono::duration_cast<std::chrono::microseconds>(now).count();
+            const uint32_t clockRate = (m_config.audioCodec == core::audio::AudioCodecType::Pcmu) ? 8000 : 48000;
+            const auto rtpTs = static_cast<uint32_t>((ptsUs * clockRate) / 1000000);
+
+            m_audioRtcp->updateStreamStats(rtpTs,
                                            static_cast<uint32_t>(m_audioPacketsSent.load()),
                                            static_cast<uint32_t>(m_audioBytesSent.load()));
         }
@@ -281,7 +290,9 @@ void StreamerDaemon::processVideoFrame() {
 
 /// Processing iteration on incoming audio chunks using the composite Pipeline.
 void StreamerDaemon::processAudioFrame() {
-    if (m_audioDevice && m_audioDevice->isOpen()) {
+    const auto neededBytes = static_cast<qint64>((m_config.audioSampleRate * m_config.audioChannels * 2 * 20) / 1000);
+
+    while (m_audioDevice && m_audioDevice->isOpen() && m_audioDevice->bytesAvailable() >= neededBytes) {
         m_audioPipeline.process(m_audioDevice.get());
     }
 }
