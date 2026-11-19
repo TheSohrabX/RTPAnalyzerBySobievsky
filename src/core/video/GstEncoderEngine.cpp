@@ -1,0 +1,105 @@
+#include "GstEncoderEngine.h"
+
+#include <cstring>
+#include <string>
+
+namespace core::video {
+
+/// Constructs engine with given video parameters.
+GstEncoderEngine::GstEncoderEngine(const char* encoder, uint32_t w, uint32_t h, uint32_t fps, uint32_t bitrate) {
+    if (!gst_is_initialized()) {
+        gst_init(nullptr, nullptr);
+    }
+
+    buildPipeline(encoder, w, h, fps, bitrate);
+}
+
+/// Destructor stops pipeline and releases GStreamer elements.
+GstEncoderEngine::~GstEncoderEngine() {
+    if (m_pipeline) {
+        gst_element_set_state(m_pipeline, GST_STATE_NULL);
+        gst_object_unref(m_pipeline);
+    }
+}
+
+/// Dynamically updates target bitrate on live encoder element.
+void GstEncoderEngine::updateBitrate(uint32_t bitrateKbps) {
+    if (!m_encoderElement) {
+        return;
+    }
+
+    if (g_object_class_find_property(G_OBJECT_GET_CLASS(m_encoderElement), "bitrate")) {
+        g_object_set(G_OBJECT(m_encoderElement), "bitrate", bitrateKbps, nullptr);
+    } else if (g_object_class_find_property(G_OBJECT_GET_CLASS(m_encoderElement), "target-bitrate")) {
+        g_object_set(G_OBJECT(m_encoderElement), "target-bitrate", bitrateKbps * 1000, nullptr);
+    }
+}
+
+/// Checks if pipeline is initialized and operational.
+auto GstEncoderEngine::isOperational() const noexcept -> bool {
+    return m_operational;
+}
+
+/// Feeds raw RGB buffer into appsrc and retrieves encoded byte packet from appsink.
+auto GstEncoderEngine::encodeFrame(const uint8_t* rawData, size_t size, uint64_t ptsUs)
+    -> std::optional<std::vector<uint8_t>> {
+    if (!m_operational || !rawData || size == 0) {
+        return std::nullopt;
+    }
+
+    GstBuffer* inBuffer = gst_buffer_new_allocate(nullptr, size, nullptr);
+    gst_buffer_fill(inBuffer, 0, rawData, size);
+    GST_BUFFER_PTS(inBuffer) = ptsUs * 1000;
+
+    if (gst_app_src_push_buffer(m_appSrc, inBuffer) != GST_FLOW_OK) {
+        return std::nullopt;
+    }
+
+    GstSample* sample = gst_app_sink_pull_sample(m_appSink);
+    if (!sample) {
+        return std::nullopt;
+    }
+
+    GstBuffer* outBuffer = gst_sample_get_buffer(sample);
+    GstMapInfo map;
+    gst_buffer_map(outBuffer, &map, GST_MAP_READ);
+
+    std::vector<uint8_t> result(map.data, map.data + map.size);
+    gst_buffer_unmap(outBuffer, &map);
+    gst_sample_unref(sample);
+
+    return result;
+}
+
+/// Builds GStreamer element chain.
+void GstEncoderEngine::buildPipeline(const char* enc, uint32_t w, uint32_t h, uint32_t fps, uint32_t bitrate) {
+    std::string pipeStr = "appsrc name=src is-live=true format=time caps=video/x-raw,format=RGB,width=";
+    pipeStr += std::to_string(w) + ",height=" + std::to_string(h) + ",framerate=" + std::to_string(fps) + "/1 ! ";
+    pipeStr += "videoconvert ! ";
+
+    if (std::string(enc) == "x264enc") {
+        pipeStr += "x264enc name=enc tune=zerolatency speed-preset=ultrafast bitrate=" + std::to_string(bitrate) + " ! ";
+        pipeStr += "video/x-h264,stream-format=byte-stream ! ";
+    } else {
+        pipeStr += "vp8enc name=enc deadline=1 target-bitrate=" + std::to_string(bitrate * 1000) + " ! ";
+    }
+
+    pipeStr += "appsink name=sink emit-signals=false sync=false";
+
+    GError* error = nullptr;
+    m_pipeline = gst_parse_launch(pipeStr.c_str(), &error);
+
+    if (error || !m_pipeline) {
+        if (error) g_error_free(error);
+        return;
+    }
+
+    m_appSrc = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(m_pipeline), "src"));
+    m_appSink = GST_APP_SINK(gst_bin_get_by_name(GST_BIN(m_pipeline), "sink"));
+    m_encoderElement = gst_bin_get_by_name(GST_BIN(m_pipeline), "enc");
+
+    gst_element_set_state(m_pipeline, GST_STATE_PLAYING);
+    m_operational = (m_appSrc && m_appSink && m_encoderElement);
+}
+
+} // namespace core::video

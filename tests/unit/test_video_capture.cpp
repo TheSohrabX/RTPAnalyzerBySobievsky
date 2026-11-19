@@ -1,5 +1,6 @@
 #include <cassert>
 #include <chrono>
+#include <cstdint>
 #include <iostream>
 #include <thread>
 
@@ -8,19 +9,23 @@
 #include <QMediaDevices>
 
 #include "CameraIODevice.h"
-
-import core.pipeline;
-import core.video.frame;
-import core.video.capture;
+#include "Pipeline.h"
+#include "RawVideoFrame.h"
+#include "VideoFrameCaptureStage.h"
 
 using namespace core::pipeline;
 using namespace core::video;
+
+static constexpr std::uint32_t imageWidth  = 1'920;
+static constexpr std::uint32_t imageHeight = 1'080;
+static constexpr std::uint32_t frameRate   = 30;
 
 /// Verifies real physical webcam streaming into VideoFrameCaptureStage.
 int main(int argc, char* argv[]) {
     QCoreApplication app(argc, argv);
 
     const auto cameras = QMediaDevices::videoInputs();
+
     if (cameras.isEmpty()) {
         std::cout << "No physical camera detected on system. Skipping live capture test." << std::endl;
         return 0;
@@ -28,21 +33,26 @@ int main(int argc, char* argv[]) {
 
     std::cout << "Found camera: " << cameras.first().description().toStdString() << std::endl;
 
-    CameraDeviceConfig camConfig {.width     = 1'920,
-                                  .height    = 1'080,
-                                  .frameRate = 30};
+    CameraDeviceConfig camConfig{
+        .width     = static_cast<int>(imageWidth),
+        .height    = static_cast<int>(imageHeight),
+        .frameRate = static_cast<int>(frameRate)
+    };
 
     CameraIODevice cameraDevice(camConfig);
     const bool opened = cameraDevice.open(QIODevice::ReadOnly);
     assert(opened);
 
-    VideoCaptureConfig capConfig{
-        .format             = {.width       = camConfig.width,
-                               .height      = camConfig.height,
-                               .frameRate   = camConfig.frameRate,
-                               .pixelFormat = PixelFormat::Rgb24},
+    const size_t frameBytes = camConfig.expectedFrameBytes(3);
 
-        .expectedFrameBytes = camConfig.expectedFrameBytes(3);
+    VideoCaptureConfig capConfig{
+        .format = {
+            .width       = imageWidth,
+            .height      = imageHeight,
+            .frameRate   = frameRate,
+            .pixelFormat = PixelFormat::Rgb24
+        },
+        .expectedFrameBytes = frameBytes
     };
 
     auto capturePipe = makePipeline<QIODevice*, RawVideoFrame>(VideoFrameCaptureStage{capConfig});

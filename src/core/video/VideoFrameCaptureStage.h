@@ -1,4 +1,4 @@
-module;
+#pragma once
 
 #include <chrono>
 #include <cstdint>
@@ -10,12 +10,10 @@ module;
 #include <QByteArray>
 #include <QIODevice>
 
-export module core.video.capture;
+#include "Pipeline.h"
+#include "RawVideoFrame.h"
 
-import core.pipeline;
-import core.video.frame;
-
-export namespace core::video {
+namespace core::video {
 
 /// Configuration parameters for video frame acquisition.
 struct VideoCaptureConfig {

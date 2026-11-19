@@ -1,16 +1,8 @@
-# Core Network C++20 Module Library
-add_library(core_network)
+# Core Network Library
+add_library(core_network INTERFACE)
 
-target_compile_features(core_network PUBLIC cxx_std_20)
+target_compile_features(core_network INTERFACE cxx_std_20)
 
-target_sources(core_network
-
-    PUBLIC
-        FILE_SET CXX_MODULES FILES
-            Pipeline.cppm
-)
-
-target_include_directories(core_network PUBLIC
+target_include_directories(core_network INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
-

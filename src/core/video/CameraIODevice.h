@@ -20,8 +20,8 @@ struct CameraDeviceConfig {
     int height{480};
     int frameRate {30};
 
-    constexpr std::int32_t
-    expectedFrameBytes(std::uint32_t layerCount = 3) const noexcept
+    constexpr std::size_t
+    expectedFrameBytes(std::size_t layerCount = 3) const noexcept
     {
         return width * height * layerCount;
     }

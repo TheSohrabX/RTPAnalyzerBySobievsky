@@ -1,1 +1,3 @@
-# Component Tests CMakeLists
+add_executable(component_test_h264_encoder test_h264_encoder.cpp)
+target_link_libraries(component_test_h264_encoder PRIVATE core_video)
+add_test(NAME component_test_h264_encoder COMMAND component_test_h264_encoder)

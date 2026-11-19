@@ -1,1 +1,3 @@
-# Integration Tests CMakeLists
+add_executable(integration_test_video_pipeline test_video_pipeline.cpp)
+target_link_libraries(integration_test_video_pipeline PRIVATE core_video Qt6::Core)
+add_test(NAME integration_test_video_pipeline COMMAND integration_test_video_pipeline)

@@ -1,15 +1,9 @@
-module;
+#pragma once
 
 #include <cstdint>
-#include <memory>
-#include <optional>
-#include <string>
-#include <utility>
 #include <vector>
 
-export module core.video.frame;
-
-export namespace core::video {
+namespace core::video {
 
 /// Pixel format enumeration for uncompressed video frames.
 enum class PixelFormat {

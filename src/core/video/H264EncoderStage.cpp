@@ -1,0 +1,76 @@
+#include "H264EncoderStage.h"
+
+namespace core::video {
+
+/// Constructs H.264 encoder with configuration.
+H264EncoderStage::H264EncoderStage(VideoEncoderConfig config)
+    : m_config{config},
+      m_engine{std::make_unique<GstEncoderEngine>(
+          "x264enc", config.width, config.height, config.frameRate, config.bitrateKbps)} {
+}
+
+/// Destructor.
+H264EncoderStage::~H264EncoderStage() = default;
+
+/// Move constructor.
+H264EncoderStage::H264EncoderStage(H264EncoderStage&&) noexcept = default;
+
+/// Move assignment operator.
+auto H264EncoderStage::operator=(H264EncoderStage&&) noexcept -> H264EncoderStage& = default;
+
+
+/// Encodes a raw video frame into an H.264 packet.
+auto H264EncoderStage::process(RawVideoFrame frame) -> std::optional<EncodedVideoPacket> {
+    if (!frame.isValid() || !m_engine || !m_engine->isOperational()) {
+        return std::nullopt;
+    }
+
+    const auto& rawData = frame.payload();
+    auto encodedBytes = m_engine->encodeFrame(rawData.data(), rawData.size(), frame.ptsUs());
+
+    if (!encodedBytes.has_value() || encodedBytes->empty()) {
+        return std::nullopt;
+    }
+
+    const bool isIdr = detectH264Keyframe(*encodedBytes);
+    return EncodedVideoPacket{VideoCodecType::H264, std::move(*encodedBytes), frame.ptsUs(), isIdr};
+}
+
+/// Dynamically updates target bitrate on the live encoder.
+void H264EncoderStage::setBitrate(uint32_t bitrateKbps) {
+    m_config.bitrateKbps = bitrateKbps;
+
+    if (m_engine) {
+        m_engine->updateBitrate(bitrateKbps);
+    }
+}
+
+/// Dynamically updates target framerate.
+void H264EncoderStage::setFrameRate(uint32_t frameRate) {
+    m_config.frameRate = frameRate;
+}
+
+/// Returns H.264 codec identifier.
+auto H264EncoderStage::codec() const noexcept -> VideoCodecType {
+    return VideoCodecType::H264;
+}
+
+/// Checks if encoder engine is running.
+auto H264EncoderStage::isOperational() const noexcept -> bool {
+    return m_engine && m_engine->isOperational();
+}
+
+/// Inspects NAL unit header to detect IDR slice (type 5).
+auto H264EncoderStage::detectH264Keyframe(const std::vector<uint8_t>& bytes) noexcept -> bool {
+    for (size_t i = 0; i + 4 < bytes.size(); ++i) {
+        if (bytes[i] == 0 && bytes[i + 1] == 0 && bytes[i + 2] == 1) {
+            const uint8_t nalType = bytes[i + 3] & 0x1F;
+            if (nalType == 5 || nalType == 7) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace core::video

@@ -1,4 +1,4 @@
-module;
+#pragma once
 
 #include <concepts>
 #include <functional>
@@ -6,9 +6,7 @@ module;
 #include <optional>
 #include <utility>
 
-export module core.pipeline;
-
-export namespace core::pipeline {
+namespace core::pipeline {
 
 /// Abstract base interface representing any pipeline processing element.
 template <typename InType, typename OutType>
