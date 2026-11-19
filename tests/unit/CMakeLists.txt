@@ -1,3 +1,7 @@
 add_executable(unit_test_pipeline test_pipeline.cpp)
 target_link_libraries(unit_test_pipeline PRIVATE core_network)
 add_test(NAME unit_test_pipeline COMMAND unit_test_pipeline)
+
+add_executable(unit_test_video_capture test_video_capture.cpp)
+target_link_libraries(unit_test_video_capture PRIVATE core_video Qt6::Core)
+add_test(NAME unit_test_video_capture COMMAND unit_test_video_capture)

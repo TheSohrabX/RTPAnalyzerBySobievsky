@@ -8,8 +8,12 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.28")
     set(CMAKE_CXX_SCAN_FOR_MODULES ON)
 endif()
 
-find_package(Qt6 6.12 REQUIRED COMPONENTS Core Quick QuickControls2)
+find_package(Qt6 6.12 REQUIRED COMPONENTS Core Quick QuickControls2 Multimedia)
 qt_standard_project_setup(REQUIRES 6.12)
+
+# Ensure uniform C++ module compiler flags across all targets
+add_compile_options(-pthread -mms-bitfields)
+
 
 # Prioritize GStreamer's native Windows pkg-config over MSYS2 cygwin pkg-config
 if(EXISTS "C:/Program Files/gstreamer/1.0/mingw_x86_64/bin/pkg-config.exe")
