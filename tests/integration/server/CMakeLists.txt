@@ -31,3 +31,14 @@ target_link_libraries(integration_test_rtcp PRIVATE
     Qt6::Network
 )
 add_test(NAME integration_test_rtcp COMMAND integration_test_rtcp)
+
+add_executable(integration_test_streamer_daemon test_streamer_daemon.cpp)
+target_compile_definitions(integration_test_streamer_daemon PRIVATE
+    TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../fixtures"
+)
+target_link_libraries(integration_test_streamer_daemon PRIVATE
+    server_core
+    Qt6::Core
+    Qt6::Network
+)
+add_test(NAME integration_test_streamer_daemon COMMAND integration_test_streamer_daemon)
