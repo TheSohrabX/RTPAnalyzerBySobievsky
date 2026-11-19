@@ -1,0 +1,8 @@
+# Server Component Tests
+add_executable(component_test_h264_encoder test_h264_encoder.cpp)
+target_link_libraries(component_test_h264_encoder PRIVATE core_server_video)
+add_test(NAME component_test_h264_encoder COMMAND component_test_h264_encoder)
+
+add_executable(component_test_audio_encoder test_audio_encoder.cpp)
+target_link_libraries(component_test_audio_encoder PRIVATE core_server_audio)
+add_test(NAME component_test_audio_encoder COMMAND component_test_audio_encoder)

@@ -1,3 +1,3 @@
-add_subdirectory(network)
-add_subdirectory(video)
-add_subdirectory(audio)
+add_subdirectory(shared)
+add_subdirectory(server)
+add_subdirectory(client)

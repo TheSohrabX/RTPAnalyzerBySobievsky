@@ -1,10 +1,8 @@
-# Core Audio Library
-add_library(core_audio STATIC
+# Server Audio Library
+add_library(core_server_audio STATIC
     MicrophoneIODevice.h
     MicrophoneIODevice.cpp
-    RawAudioFrame.h
     AudioFrameCaptureStage.h
-    EncodedAudioPacket.h
     IAudioEncoderStage.h
     GstAudioEncoderEngine.h
     GstAudioEncoderEngine.cpp
@@ -16,18 +14,17 @@ add_library(core_audio STATIC
     DynamicAudioEncoderStage.cpp
 )
 
-target_compile_features(core_audio PUBLIC cxx_std_20)
+target_compile_features(core_server_audio PUBLIC cxx_std_20)
 
-target_include_directories(core_audio PUBLIC
+target_include_directories(core_server_audio PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/../network
 )
 
-target_link_libraries(core_audio PUBLIC
-    core_network
+target_link_libraries(core_server_audio PUBLIC
+    core_shared_utils
+    core_shared_audio
     Qt6::Core
     Qt6::Multimedia
     PkgConfig::GST
     PkgConfig::GST_APP
-    PkgConfig::GST_RTP
 )

@@ -1,0 +1,8 @@
+# Server Unit Tests
+add_executable(unit_test_video_capture test_video_capture.cpp)
+target_link_libraries(unit_test_video_capture PRIVATE core_server_video Qt6::Core)
+add_test(NAME unit_test_video_capture COMMAND unit_test_video_capture)
+
+add_executable(unit_test_audio_capture test_audio_capture.cpp)
+target_link_libraries(unit_test_audio_capture PRIVATE core_server_audio Qt6::Core)
+add_test(NAME unit_test_audio_capture COMMAND unit_test_audio_capture)

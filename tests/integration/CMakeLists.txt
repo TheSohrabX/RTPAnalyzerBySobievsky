@@ -1,8 +1,3 @@
-add_executable(integration_test_video_pipeline test_video_pipeline.cpp)
-target_link_libraries(integration_test_video_pipeline PRIVATE core_video core_network Qt6::Core Qt6::Network)
-add_test(NAME integration_test_video_pipeline COMMAND integration_test_video_pipeline)
-
-add_executable(integration_test_audio_pipeline test_audio_pipeline.cpp)
-target_link_libraries(integration_test_audio_pipeline PRIVATE core_audio core_network Qt6::Core Qt6::Network)
-add_test(NAME integration_test_audio_pipeline COMMAND integration_test_audio_pipeline)
-
+add_subdirectory(shared)
+add_subdirectory(server)
+add_subdirectory(client)
