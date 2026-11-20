@@ -50,6 +50,12 @@ public:
     /// Returns available unread bytes in buffer.
     [[nodiscard]] auto bytesAvailable() const -> qint64 override;
 
+    /// Sets the input resolution
+    void               setResolution(int width, int height);
+
+    /// Sets the input frame rate
+    void               setFrameRate(int frameRate);
+
 protected:
     /// Reads up to maxSize bytes from the internal frame buffer.
     auto readData(char* data, qint64 maxSize) -> qint64 override;
@@ -64,6 +70,9 @@ private slots:
 private:
     /// Configures QCamera and formats.
     void initializeCamera();
+
+    /// Re-Configures the camera with new resolution and frame rate.
+    void                  reconfigureCamera();
 
     /// Stores the latest complete raw frame in the buffer.
     void storeLatestFrame(const QImage& img);

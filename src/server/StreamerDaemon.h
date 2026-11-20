@@ -57,6 +57,12 @@ public slots:
     /// Dynamically switches video codec.
     void setVideoCodec(core::video::VideoCodecType codec);
 
+    /// Dynamically updates video resolution on the fly.
+    void setVideoResolution(uint32_t width, uint32_t height);
+
+    /// Dynamically updates video framerate on the fly.
+    void setVideoFrameRate(uint32_t fps);
+
     /// Dynamically updates audio bitrate on the fly.
     void setAudioBitrate(uint32_t kbps);
 

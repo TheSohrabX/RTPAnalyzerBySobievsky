@@ -232,7 +232,7 @@ ApplicationWindow {
 
                             Column {
                                 spacing: 6
-                                width: (parent.width - 24) * 0.35
+                                width: (parent.width - 48) * 0.34
                                 Label { text: qsTr("Video Codec (Dynamic)"); color: "#cccccc"; font.pixelSize: 12 }
                                 ComboBox {
                                     width: parent.width
@@ -246,25 +246,89 @@ ApplicationWindow {
 
                             Column {
                                 spacing: 6
-                                width: (parent.width - 24) * 0.65
-                                Row {
+                                width: (parent.width - 48) * 0.33
+                                Label { text: qsTr("Video Resolution (Dynamic)"); color: "#cccccc"; font.pixelSize: 12 }
+                                ComboBox {
                                     width: parent.width
-                                    Label { text: qsTr("Video Target Bitrate: "); color: "#cccccc"; font.pixelSize: 12 }
-                                    Label {
-                                        text: controller.videoBitrate + " kbps"
-                                        color: "#60cdff"
-                                        font.bold: true
-                                        font.pixelSize: 12
+                                    model: ["FHD1080", "HD720", "SD480"]
+                                    // currentIndex: (controller.videoWidth === 480) ? 1 : 0
+                                    onActivated: function (index) {
+                                        switch (index)
+                                        {
+                                        case 0:
+                                            controller.setVideoResolution(1920, 1080)
+                                            break
+
+                                            case 1:
+                                            controller.setVideoResolution(1280, 720)
+                                            break
+
+                                            case 2:
+                                            controller.setVideoResolution(640, 480)
+                                            break
+
+                                            default:
+                                            break
+                                        }
                                     }
                                 }
-                                Slider {
+                            }
+
+                            Column {
+                                spacing: 6
+                                width: (parent.width - 48) * 0.33
+                                Label { text: qsTr("Video Frame Rate (Dynamic)"); color: "#cccccc"; font.pixelSize: 12 }
+                                ComboBox {
                                     width: parent.width
-                                    from: 500
-                                    to: 8000
-                                    stepSize: 100
-                                    value: controller.videoBitrate
-                                    onMoved: controller.videoBitrate = Math.round(value)
+                                    model: ["30fps", "20fps", "15fps", "10fps"]
+                                    // currentIndex: (controller.videoWidth === 480) ? 1 : 0
+                                    onActivated: function (index) {
+                                        switch (index)
+                                        {
+                                        case 0:
+                                            controller.videoFrameRate = 30
+                                            break
+
+                                            case 1:
+                                            controller.videoFrameRate = 20
+                                            break
+
+                                            case 2:
+                                            controller.videoFrameRate = 15
+                                            break
+
+                                            case 3:
+                                            controller.videoFrameRate = 10
+                                            break
+
+                                            default:
+                                            break
+                                        }
+                                    }
                                 }
+                            }
+                        }
+
+                        Column {
+                            spacing: 6
+                            width: (parent.width)
+                            Row {
+                                width: parent.width
+                                Label { text: qsTr("Video Target Bitrate: "); color: "#cccccc"; font.pixelSize: 12 }
+                                Label {
+                                    text: controller.videoBitrate + " kbps"
+                                    color: "#60cdff"
+                                    font.bold: true
+                                    font.pixelSize: 12
+                                }
+                            }
+                            Slider {
+                                width: parent.width
+                                from: 500
+                                to: 8000
+                                stepSize: 100
+                                value: controller.videoBitrate
+                                onMoved: controller.videoBitrate = Math.round(value)
                             }
                         }
                     }

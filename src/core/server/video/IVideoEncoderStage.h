@@ -34,6 +34,9 @@ public:
     /// Dynamically updates target framerate.
     virtual void setFrameRate(uint32_t frameRate) = 0;
 
+    /// Dynamically updates target resolution.
+    virtual void setResolution(uint32_t width, uint32_t height)         = 0;
+
     /// Queries current codec type of this encoder.
     [[nodiscard]] virtual auto codec() const noexcept -> VideoCodecType = 0;
 };

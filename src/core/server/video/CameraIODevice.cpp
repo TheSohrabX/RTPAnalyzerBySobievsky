@@ -53,6 +53,22 @@ auto CameraIODevice::bytesAvailable() const -> qint64 {
     return static_cast<qint64>(m_frameBuffer.size()) + QIODevice::bytesAvailable();
 }
 
+void
+CameraIODevice::setResolution(int width, int height)
+{
+
+    m_config.width  = width;
+    m_config.height = height;
+    reconfigureCamera();
+}
+
+void
+CameraIODevice::setFrameRate(int frameRate)
+{
+    m_config.frameRate = frameRate;
+    reconfigureCamera();
+}
+
 /// Reads up to maxSize bytes from the internal frame buffer.
 auto CameraIODevice::readData(char* data, qint64 maxSize) -> qint64 {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -116,6 +132,20 @@ void CameraIODevice::initializeCamera() {
     m_session->setVideoSink(m_videoSink);
 
     connect(m_videoSink, &QVideoSink::videoFrameChanged, this, &CameraIODevice::onVideoFrameChanged);
+}
+
+void
+CameraIODevice::reconfigureCamera()
+{
+    if(m_camera)
+    {
+        m_camera->stop();
+        delete m_camera;
+        m_camera = nullptr;
+    }
+
+    m_session->setCamera(m_camera);
+    m_session->setVideoSink(m_videoSink);
 }
 
 } // namespace core::video

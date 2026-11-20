@@ -327,6 +327,29 @@ void StreamerDaemon::setVideoCodec(core::video::VideoCodecType codec) {
     }
 }
 
+void
+StreamerDaemon::setVideoResolution(uint32_t width, uint32_t height)
+{
+    m_config.videoWidth  = width;
+    m_config.videoHeight = height;
+
+    if(m_videoEncoder)
+    {
+        m_videoEncoder->setResolution(width, height);
+    }
+}
+
+void
+StreamerDaemon::setVideoFrameRate(uint32_t fps)
+{
+    m_config.videoFps = fps;
+
+    if(m_videoEncoder)
+    {
+        m_videoEncoder->setFrameRate(fps);
+    }
+}
+
 /// Dynamically updates audio bitrate on the fly.
 void StreamerDaemon::setAudioBitrate(uint32_t kbps) {
     m_config.audioBitrateKbps = kbps;

@@ -44,6 +44,23 @@ void VP8EncoderStage::setBitrate(uint32_t bitrateKbps) {
 /// Dynamically updates target framerate.
 void VP8EncoderStage::setFrameRate(uint32_t frameRate) {
     m_config.frameRate = frameRate;
+
+    if(m_engine)
+    {
+        m_engine->updateFrameRate(frameRate);
+    }
+}
+
+void
+VP8EncoderStage::setResolution(uint32_t width, uint32_t height)
+{
+    m_config.width  = width;
+    m_config.height = height;
+
+    if(m_engine)
+    {
+        m_engine->updateResolution(width, height);
+    }
 }
 
 /// Returns VP8 codec identifier.

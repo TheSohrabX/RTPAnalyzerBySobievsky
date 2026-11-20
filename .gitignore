@@ -65,3 +65,5 @@ AGENTS.md
 # Build folders
 build/
 
+vlc/ffplay.exe
+/vlc/ffplay.exe

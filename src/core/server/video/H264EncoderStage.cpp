@@ -51,6 +51,23 @@ void H264EncoderStage::setBitrate(uint32_t bitrateKbps) {
 /// Dynamically updates target framerate.
 void H264EncoderStage::setFrameRate(uint32_t frameRate) {
     m_config.frameRate = frameRate;
+
+    if(m_engine)
+    {
+        m_engine->updateFrameRate(frameRate);
+    }
+}
+
+void
+H264EncoderStage::setResolution(uint32_t width, uint32_t height)
+{
+    m_config.width  = width;
+    m_config.height = height;
+
+    if(m_engine)
+    {
+        m_engine->updateResolution(width, height);
+    }
 }
 
 /// Returns H.264 codec identifier.

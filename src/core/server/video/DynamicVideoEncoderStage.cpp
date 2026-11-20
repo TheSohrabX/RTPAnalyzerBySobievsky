@@ -43,6 +43,17 @@ void DynamicVideoEncoderStage::setFrameRate(uint32_t frameRate) {
     }
 }
 
+void
+DynamicVideoEncoderStage::setResolution(uint32_t width, uint32_t height)
+{
+    m_config.width  = width;
+    m_config.height = height;
+    if(m_activeEncoder)
+    {
+        m_activeEncoder->setResolution(width, height);
+    }
+}
+
 /// Returns current active codec.
 auto DynamicVideoEncoderStage::codec() const noexcept -> VideoCodecType {
     return m_config.codec;

@@ -36,6 +36,41 @@ void GstEncoderEngine::updateBitrate(uint32_t bitrateKbps) {
     }
 }
 
+void
+GstEncoderEngine::updateFrameRate(uint32_t fps)
+{
+    if(!m_encoderElement)
+    {
+        return;
+    }
+
+    m_fps = fps;
+
+    if(g_object_class_find_property(G_OBJECT_GET_CLASS(m_encoderElement),
+                                    "framerate"))
+    {
+        g_object_set(G_OBJECT(m_encoderElement), "framerate", fps, nullptr);
+    }
+}
+
+void
+GstEncoderEngine::updateResolution(uint32_t width, uint32_t height)
+{
+    if(!m_encoderElement)
+    {
+        return;
+    }
+
+    if(g_object_class_find_property(G_OBJECT_GET_CLASS(m_encoderElement),
+                                    "width") &&
+       g_object_class_find_property(G_OBJECT_GET_CLASS(m_encoderElement),
+                                    "height"))
+    {
+        g_object_set(G_OBJECT(m_encoderElement), "width", width, nullptr);
+        g_object_set(G_OBJECT(m_encoderElement), "height", height, nullptr);
+    }
+}
+
 /// Checks if pipeline is initialized and operational.
 auto GstEncoderEngine::isOperational() const noexcept -> bool {
     return m_operational;

@@ -107,22 +107,48 @@ public:
         }, Qt::QueuedConnection);
     }
 
+    void
+    updateVideoResolution(int width, int height)
+    {
+        m_videoWidth  = width;
+        m_videoHeight = height;
+        QMetaObject::invokeMethod(
+          m_daemon,
+          [daemon = m_daemon, width, height]() {
+              daemon->setVideoResolution(width, height);
+          },
+          Qt::QueuedConnection);
+    }
+
+    void
+    updateVideoFrameRate(int fps)
+    {
+        m_videoFrameRate = fps;
+        QMetaObject::invokeMethod(
+          m_daemon,
+          [daemon = m_daemon, fps]() { daemon->setVideoFrameRate(fps); },
+          Qt::QueuedConnection);
+    }
+
     StreamingServerController* m_parent{nullptr};
     QThread m_workerThread{};
     app::server::StreamerDaemon* m_daemon{nullptr};
 
-    bool m_isStreaming{false};
-    QString m_destinationHost{"127.0.0.1"};
-    int m_videoPort{5004};
-    int m_audioPort{5006};
-    int m_videoSourceType{0};
-    QString m_videoFilePath{};
-    QString m_videoCodec{"H264"};
-    int m_videoBitrate{2000};
-    int m_audioSourceType{0};
-    QString m_audioFilePath{};
-    QString m_audioCodec{"Opus"};
-    int m_audioBitrate{64};
+    bool                           m_isStreaming {false};
+    QString                        m_destinationHost {"127.0.0.1"};
+    int                            m_videoPort {5'004};
+    int                            m_audioPort {5'006};
+    int                            m_videoSourceType {0};
+    QString                        m_videoFilePath {};
+    QString                        m_videoCodec {"H264"};
+    int                            m_videoBitrate {2'000};
+    int                            m_audioSourceType {0};
+    QString                        m_audioFilePath {};
+    QString                        m_audioCodec {"Opus"};
+    int                            m_audioBitrate {64};
+    int                            m_videoFrameRate {30};
+    int                            m_videoWidth {640};
+    int                            m_videoHeight {480};
     app::server::StreamerTelemetry m_telemetry{};
 };
 
@@ -295,6 +321,68 @@ auto StreamingServerController::totalBytesSent() const noexcept -> quint64 {
 /// Gets current bitrate in kbps.
 auto StreamingServerController::currentBitrateKbps() const noexcept -> double {
     return m_impl->m_telemetry.currentBitrateKbps;
+}
+
+void
+StreamingServerController::setVideoFramerate(int framerate)
+{
+    if(m_impl->m_videoFrameRate != framerate)
+    {
+        m_impl->updateVideoFrameRate(framerate);
+        emit videoFramerateChanged();
+    }
+}
+
+auto
+StreamingServerController::videoFramerate() const noexcept -> int
+{
+    return m_impl->m_videoFrameRate;
+}
+
+void
+StreamingServerController::setVideoResolution(int width, int height)
+{
+    if(m_impl->m_videoWidth != width || m_impl->m_videoHeight != height)
+    {
+        m_impl->updateVideoResolution(width, height);
+        emit videoResolutionChanged(width, height);
+        emit videoWidthChanged();
+        emit videoHeightChanged();
+    }
+}
+
+void
+StreamingServerController::setVideoWidth(int width)
+{
+    if(m_impl->m_videoWidth != width)
+    {
+        m_impl->updateVideoResolution(width, m_impl->m_videoHeight);
+        emit videoResolutionChanged(width, m_impl->m_videoHeight);
+        emit videoWidthChanged();
+    }
+}
+
+auto
+StreamingServerController::videoWidth() const noexcept -> int
+{
+    return m_impl->m_videoWidth;
+}
+
+void
+StreamingServerController::setVideoHeight(int height)
+{
+    if(m_impl->m_videoHeight != height)
+    {
+        m_impl->updateVideoResolution(m_impl->m_videoWidth, height);
+        emit videoResolutionChanged(m_impl->m_videoWidth, height);
+        emit videoHeightChanged();
+    }
+}
+
+auto
+StreamingServerController::videoHeight() const noexcept -> int
+{
+    return m_impl->m_videoHeight;
 }
 
 /// Starts streaming using configured parameters.

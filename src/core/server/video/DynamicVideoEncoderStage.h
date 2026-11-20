@@ -31,6 +31,9 @@ public:
     /// Dynamically updates target framerate.
     void setFrameRate(uint32_t frameRate) override;
 
+    /// Dynamically updates target resolution.
+    void setResolution(uint32_t width, uint32_t height) override;
+
     /// Returns current active codec.
     [[nodiscard]] auto codec() const noexcept -> VideoCodecType override;
 
