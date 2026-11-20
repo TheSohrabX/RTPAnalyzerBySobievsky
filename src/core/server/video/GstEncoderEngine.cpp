@@ -42,8 +42,11 @@ auto GstEncoderEngine::isOperational() const noexcept -> bool {
 }
 
 /// Feeds raw RGB buffer into appsrc and retrieves encoded byte packet from appsink.
-auto GstEncoderEngine::encodeFrame(const uint8_t* rawData, size_t size, uint64_t ptsUs)
-    -> std::optional<std::vector<uint8_t>> {
+auto
+GstEncoderEngine::encodeFrame(const uint8_t* rawData, size_t size,
+                              uint64_t ptsUs)
+  -> std::optional<std::pair<std::vector<uint8_t>, IsKeyFrame>>
+{
     if (!m_operational || !rawData || size == 0) {
         return std::nullopt;
     }
@@ -71,7 +74,19 @@ auto GstEncoderEngine::encodeFrame(const uint8_t* rawData, size_t size, uint64_t
     gst_buffer_unmap(outBuffer, &map);
     gst_sample_unref(sample);
 
-    return result;
+    // is key frame?
+    IsKeyFrame isKeyFrame = false;
+    auto       flags      = GST_BUFFER_FLAGS(outBuffer);
+    if(flags & GST_BUFFER_FLAG_DELTA_UNIT)
+    {
+        isKeyFrame = false;
+    }
+    else
+    {
+        isKeyFrame = true;
+    }
+
+    return std::make_pair(result, isKeyFrame);
 }
 
 /// Builds GStreamer element chain.

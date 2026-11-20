@@ -79,6 +79,7 @@ private:
             return pixelCount * 3;
         }
 
+        // YUV
         return (pixelCount * 3) / 2;
     }
 

@@ -21,12 +21,15 @@ auto VP8EncoderStage::process(RawVideoFrame frame) -> std::optional<EncodedVideo
     const auto& rawData = frame.payload();
     auto encodedBytes = m_engine->encodeFrame(rawData.data(), rawData.size(), frame.ptsUs());
 
-    if (!encodedBytes.has_value() || encodedBytes->empty()) {
+    if(!encodedBytes.has_value() || encodedBytes->first.empty())
+    {
         return std::nullopt;
     }
 
-    const bool isKeyframe = ((*encodedBytes)[0] & 0x01) == 0;
-    return EncodedVideoPacket{VideoCodecType::VP8, std::move(*encodedBytes), frame.ptsUs(), isKeyframe};
+    // const bool isKeyframe = ((*encodedBytes)[0] & 0x01) == 0;
+    return EncodedVideoPacket {VideoCodecType::VP8,
+                               std::move(encodedBytes->first), frame.ptsUs(),
+                               encodedBytes->second};
 }
 
 /// Dynamically updates target bitrate on the live encoder.

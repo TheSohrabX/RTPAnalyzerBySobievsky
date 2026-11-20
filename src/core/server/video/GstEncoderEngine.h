@@ -13,6 +13,8 @@ namespace core::video {
 
 /// Native C++ RAII wrapper managing a GStreamer encoding pipeline.
 class GstEncoderEngine {
+    using IsKeyFrame = bool;
+
 public:
     /// Constructs engine with given video parameters.
     GstEncoderEngine(const char* encoderPlugin, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrateKbps);
@@ -21,7 +23,8 @@ public:
     ~GstEncoderEngine();
 
     /// Feeds raw RGB buffer into appsrc and retrieves encoded byte packet from appsink.
-    auto encodeFrame(const uint8_t* rawData, size_t size, uint64_t ptsUs) -> std::optional<std::vector<uint8_t>>;
+    auto encodeFrame(const uint8_t* rawData, size_t size, uint64_t ptsUs)
+      -> std::optional<std::pair<std::vector<uint8_t>, IsKeyFrame>>;
 
     /// Dynamically updates target bitrate on live encoder element.
     void updateBitrate(uint32_t bitrateKbps);

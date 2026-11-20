@@ -81,14 +81,21 @@ void StreamerDaemon::stop() {
 
 /// Starts video streaming pipeline.
 auto StreamerDaemon::startVideoPipeline() -> bool {
-    if (m_config.videoSource == VideoSourceType::Webcam) {
+    if(m_config.videoSource == VideoSourceType::Webcam)
+    {
         core::video::CameraDeviceConfig camConfig{
             .width = m_config.videoWidth,
             .height = m_config.videoHeight,
             .frameRate = m_config.videoFps
         };
-        m_videoDevice = std::make_unique<core::video::CameraIODevice>(camConfig);
-    } else {
+
+        m_videoDevice =
+          std::make_unique<core::video::CameraIODevice>(camConfig);
+    }
+    else
+    {
+        (void)(m_config.videoSource == VideoSourceType::Webcam);
+
         core::video::FileVideoConfig fileConfig{
             .filePath = m_config.videoFilePath,
             .width = m_config.videoWidth,
@@ -96,10 +103,13 @@ auto StreamerDaemon::startVideoPipeline() -> bool {
             .frameRate = m_config.videoFps,
             .loop = true
         };
-        m_videoDevice = std::make_unique<core::video::FileVideoDevice>(fileConfig);
+
+        m_videoDevice =
+          std::make_unique<core::video::FileVideoDevice>(fileConfig);
     }
 
-    if (!m_videoDevice->open(QIODevice::ReadOnly)) {
+    if(!m_videoDevice->open(QIODevice::ReadOnly))
+    {
         return false;
     }
 
@@ -162,7 +172,9 @@ auto StreamerDaemon::startVideoPipeline() -> bool {
         .destinationPort = m_config.videoRtcpPort,
         .intervalMs = 1000
     };
-    m_videoRtcp = std::make_unique<core::network::RtcpSenderSession>(rtcpConfig);
+
+    m_videoRtcp =
+      std::make_unique<core::network::RtcpSenderSession>(rtcpConfig);
     m_videoRtcp->start();
 
     connect(m_videoDevice.get(), &QIODevice::readyRead, this, &StreamerDaemon::processVideoFrame);

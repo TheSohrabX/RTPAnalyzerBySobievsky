@@ -28,12 +28,15 @@ auto H264EncoderStage::process(RawVideoFrame frame) -> std::optional<EncodedVide
     const auto& rawData = frame.payload();
     auto encodedBytes = m_engine->encodeFrame(rawData.data(), rawData.size(), frame.ptsUs());
 
-    if (!encodedBytes.has_value() || encodedBytes->empty()) {
+    if(!encodedBytes.has_value() || encodedBytes->first.empty())
+    {
         return std::nullopt;
     }
 
-    const bool isIdr = detectH264Keyframe(*encodedBytes);
-    return EncodedVideoPacket{VideoCodecType::H264, std::move(*encodedBytes), frame.ptsUs(), isIdr};
+    // const bool isIdr = detectH264Keyframe((*encodedBytes).first);
+    return EncodedVideoPacket {VideoCodecType::H264,
+                               std::move((*encodedBytes).first), frame.ptsUs(),
+                               (*encodedBytes).second};
 }
 
 /// Dynamically updates target bitrate on the live encoder.
