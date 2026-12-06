@@ -1,5 +1,10 @@
 # Client Network Library
 add_library(core_client_network STATIC
+    UdpReceiverStage.h
+    UdpReceiverStage.cpp
+    IJitterBuffer.h
+    JitterBufferStage.h
+    JitterBufferStage.cpp
     RtcpReceiverSession.h
     RtcpReceiverSession.cpp
 )
