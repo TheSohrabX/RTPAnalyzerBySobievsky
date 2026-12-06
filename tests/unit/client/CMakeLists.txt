@@ -1,1 +1,8 @@
 # Client Unit Tests
+add_executable(unit_test_jitter_buffer test_jitter_buffer.cpp)
+target_link_libraries(unit_test_jitter_buffer PRIVATE core_client_network)
+add_test(NAME unit_test_jitter_buffer COMMAND unit_test_jitter_buffer)
+
+add_executable(unit_test_client_controller test_client_controller.cpp)
+target_link_libraries(unit_test_client_controller PRIVATE client_gui Qt6::Core)
+add_test(NAME unit_test_client_controller COMMAND unit_test_client_controller)

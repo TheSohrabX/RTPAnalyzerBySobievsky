@@ -89,11 +89,11 @@ int main(int argc, char* argv[]) {
     auto capturePipe = makePipeline<QIODevice*, RawVideoFrame>(VideoFrameCaptureStage{capConfig});
     auto encoderPipe = capturePipe.then<EncodedVideoPacket>(H264EncoderStage{encConfig});
     auto payloaderPipe = encoderPipe.then<std::vector<RtpPacket>>(VideoRtpPayloaderStage{rtpConfig});
-    auto fullStreamerPipe = payloaderPipe.then<size_t>(UdpSenderStage{udpConfig});
+    auto fullStreamerPipe = payloaderPipe.then<UdpSendSummary>(UdpSenderStage{udpConfig});
 
     size_t totalBytesTransmitted = 0;
-    fullStreamerPipe.setOutputListener([&totalBytesTransmitted](const size_t& bytesSent) {
-        totalBytesTransmitted += bytesSent;
+    fullStreamerPipe.setOutputListener([&totalBytesTransmitted](const UdpSendSummary& summary) {
+        totalBytesTransmitted += summary.totalWireBytes;
     });
 
     QElapsedTimer timer;

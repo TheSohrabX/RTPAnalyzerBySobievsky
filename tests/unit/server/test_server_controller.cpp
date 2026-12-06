@@ -22,6 +22,28 @@ int main(int argc, char* argv[]) {
     assert(controller.audioCodec() == "Opus");
     assert(controller.audioBitrate() == 64);
 
+    // Bundled benchmark/sample files should auto-populate cleanly
+    assert(!controller.videoFilePath().isEmpty());
+    assert(controller.videoFileExists());
+    assert(!controller.audioFilePath().isEmpty());
+    assert(controller.audioFileExists());
+
+    // Missing file path must be rejected and surface a clear UI error
+    controller.setVideoSourceType(1);
+    controller.setVideoFilePath("C:/non_existent_acn1_missing_video.mp4");
+    assert(!controller.videoFileExists());
+    controller.startStreaming();
+
+    for (int i = 0; i < 20 && controller.lastError().isEmpty(); ++i) {
+        app.processEvents();
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+
+    assert(!controller.isStreaming());
+    assert(!controller.lastError().isEmpty());
+    controller.clearError();
+    assert(controller.lastError().isEmpty());
+
     // Test setters and signal emission
     bool hostChanged = false;
     QObject::connect(&controller, &app::gui::StreamingServerController::destinationHostChanged,

@@ -77,11 +77,11 @@ int main(int argc, char* argv[]) {
     auto capturePipe = makePipeline<QIODevice*, RawAudioFrame>(AudioFrameCaptureStage{audioFormat});
     auto encoderPipe = capturePipe.then<EncodedAudioPacket>(OpusEncoderStage{encConfig});
     auto payloaderPipe = encoderPipe.then<std::vector<RtpPacket>>(AudioRtpPayloaderStage{rtpConfig});
-    auto fullStreamerPipe = payloaderPipe.then<size_t>(UdpSenderStage{udpConfig});
+    auto fullStreamerPipe = payloaderPipe.then<UdpSendSummary>(UdpSenderStage{udpConfig});
 
     size_t totalBytesTransmitted = 0;
-    fullStreamerPipe.setOutputListener([&totalBytesTransmitted](const size_t& bytesSent) {
-        totalBytesTransmitted += bytesSent;
+    fullStreamerPipe.setOutputListener([&totalBytesTransmitted](const UdpSendSummary& summary) {
+        totalBytesTransmitted += summary.totalWireBytes;
     });
 
     const size_t frameBytes = audioFormat.expectedFrameBytes();
