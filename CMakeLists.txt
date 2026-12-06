@@ -5,13 +5,11 @@ project(RTPAnalyzerBySobievsky LANGUAGES CXX)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(CMAKE_CXX_STANDARD 20)
-
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.28")
-    set(CMAKE_CXX_SCAN_FOR_MODULES ON)
-endif()
+# Project uses standard headers/sources; disable module scanning so MinGW Makefiles and Ninja both work
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
-find_package(Qt6 6.12 REQUIRED COMPONENTS Core Quick QuickControls2 Multimedia Network)
+find_package(Qt6 6.12 REQUIRED COMPONENTS Core Quick QuickControls2 Multimedia Network Graphs)
 qt_standard_project_setup(REQUIRES 6.12)
 
 # Set QML import path for Qt Creator code model and tooling
@@ -37,6 +35,7 @@ set(ENV{PKG_CONFIG_PATH} "C:/Program Files/gstreamer/1.0/mingw_x86_64/lib/pkgcon
 pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0)
 pkg_check_modules(GST_APP REQUIRED IMPORTED_TARGET gstreamer-app-1.0)
 pkg_check_modules(GST_RTP REQUIRED IMPORTED_TARGET gstreamer-rtp-1.0)
+pkg_check_modules(GST_VIDEO REQUIRED IMPORTED_TARGET gstreamer-video-1.0)
 
 add_subdirectory(src)
 
