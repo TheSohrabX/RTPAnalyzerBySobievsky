@@ -1,25 +1,32 @@
 #pragma once
 
 #include <cstdint>
-#include <memory>
-#include <optional>
+#include <string>
 #include <vector>
 
-#include <gst/gst.h>
-#include <gst/app/gstappsrc.h>
 #include <gst/app/gstappsink.h>
+#include <gst/app/gstappsrc.h>
+#include <gst/gst.h>
 
 #include "RtpPacket.h"
 
 namespace core::network {
 
+/// Parameter bundle for constructing a GStreamer RTP payloader engine.
+struct GstPayloaderParams {
+    std::string payloaderChain{};
+    std::string inputCaps{};
+    uint8_t payloadType{96};
+    uint32_t ssrc{0x10203040};
+};
+
 /// Engine executing GStreamer RTP payloading pipelines.
 class GstRtpPayloaderEngine {
 public:
     /// Constructs engine with payloader element and RTP clock configuration.
-    GstRtpPayloaderEngine(const char* payloaderElement, const char* inputCapsStr, uint8_t pt, uint32_t ssrc);
+    explicit GstRtpPayloaderEngine(GstPayloaderParams params);
 
-    /// Destructor.
+    /// Destructor stops pipeline and releases all GStreamer references.
     ~GstRtpPayloaderEngine();
 
     /// Encapsulates raw codec payload bytes into standard RTP datagram packets.
@@ -28,21 +35,24 @@ public:
     /// Dynamically updates RTP payload type (PT) on the live pipeline.
     void updatePayloadType(uint8_t pt);
 
-    /// Dynamically updates SSRC.
+    /// Dynamically updates SSRC on the live pipeline.
     void updateSsrc(uint32_t ssrc);
 
     /// Checks if engine is operational.
     [[nodiscard]] auto isOperational() const noexcept -> bool;
 
 private:
-    /// Builds GStreamer element chain.
-    void buildPipeline(const char* payloader, const char* capsStr, uint8_t pt, uint32_t ssrc);
+    /// Builds GStreamer element chain from configured parameters.
+    void buildPipeline(const GstPayloaderParams& params);
+
+    /// Releases all GStreamer object references cleanly.
+    void tearDownPipeline();
 
     /// Drains all available RTP packets from appsink.
     void pullRtpPackets(std::vector<RtpPacket>& packets);
 
     /// Extracts raw bytes from GStreamer sample.
-    static auto extractSampleBytes(GstSample* sample) -> std::vector<uint8_t>;
+    [[nodiscard]] static auto extractSampleBytes(GstSample* sample) -> std::vector<uint8_t>;
 
     GstElement* m_pipeline{nullptr};
     GstAppSrc* m_appSrc{nullptr};

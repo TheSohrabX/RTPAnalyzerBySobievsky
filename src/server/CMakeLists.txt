@@ -37,6 +37,9 @@ target_link_libraries(rtp_streamer_server PRIVATE
     server_core
     server_gui
     server_qml
+    app_ui
+    app_uiplugin
+    app_uiplugin_init
     server_qmlplugin
     server_guiplugin
     server_qmlplugin_init

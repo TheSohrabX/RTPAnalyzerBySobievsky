@@ -53,20 +53,18 @@ auto CameraIODevice::bytesAvailable() const -> qint64 {
     return static_cast<qint64>(m_frameBuffer.size()) + QIODevice::bytesAvailable();
 }
 
-void
-CameraIODevice::setResolution(int width, int height)
-{
-
-    m_config.width  = width;
+/// Sets the input resolution.
+void CameraIODevice::setResolution(int width, int height) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_config.width = width;
     m_config.height = height;
-    reconfigureCamera();
+    m_frameBuffer.clear();
 }
 
-void
-CameraIODevice::setFrameRate(int frameRate)
-{
+/// Sets the input frame rate.
+void CameraIODevice::setFrameRate(int frameRate) {
+    std::lock_guard<std::mutex> lock(m_mutex);
     m_config.frameRate = frameRate;
-    reconfigureCamera();
 }
 
 /// Reads up to maxSize bytes from the internal frame buffer.
@@ -134,18 +132,18 @@ void CameraIODevice::initializeCamera() {
     connect(m_videoSink, &QVideoSink::videoFrameChanged, this, &CameraIODevice::onVideoFrameChanged);
 }
 
-void
-CameraIODevice::reconfigureCamera()
-{
-    if(m_camera)
-    {
-        m_camera->stop();
-        delete m_camera;
-        m_camera = nullptr;
+/// Restarts the active camera session if currently open.
+void CameraIODevice::reconfigureCamera() {
+    if (!m_camera) {
+        return;
     }
 
-    m_session->setCamera(m_camera);
-    m_session->setVideoSink(m_videoSink);
+    const bool wasActive = m_camera->isActive();
+    m_camera->stop();
+
+    if (wasActive) {
+        m_camera->start();
+    }
 }
 
 } // namespace core::video

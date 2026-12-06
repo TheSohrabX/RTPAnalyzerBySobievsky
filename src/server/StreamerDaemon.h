@@ -5,22 +5,25 @@
 
 #include <QIODevice>
 #include <QObject>
+#include <QString>
 #include <QTimer>
 
 #include "AudioFrameCaptureStage.h"
+#include "AudioRtpPayloaderStage.h"
 #include "CameraIODevice.h"
+#include "CsvMetricsLogger.h"
 #include "DynamicAudioEncoderStage.h"
 #include "DynamicVideoEncoderStage.h"
 #include "FileAudioDevice.h"
 #include "FileVideoDevice.h"
 #include "MicrophoneIODevice.h"
 #include "Pipeline.h"
+#include "ProcessCpuMonitor.h"
 #include "RtcpSenderSession.h"
 #include "StreamerConfig.h"
 #include "UdpSenderStage.h"
 #include "VideoFrameCaptureStage.h"
 #include "VideoRtpPayloaderStage.h"
-#include "AudioRtpPayloaderStage.h"
 
 namespace app::server {
 
@@ -38,6 +41,9 @@ public:
     /// Checks if currently streaming.
     [[nodiscard]] auto isStreaming() const noexcept -> bool;
 
+    /// Checks if CSV metrics logging is currently active.
+    [[nodiscard]] auto isCsvRecording() const noexcept -> bool;
+
     /// Sets the destination IP/host for subsequent streaming sessions.
     void setDestinationHost(QString host) noexcept;
 
@@ -54,7 +60,7 @@ public slots:
     /// Dynamically updates video bitrate on the fly.
     void setVideoBitrate(uint32_t kbps);
 
-    /// Dynamically switches video codec.
+    /// Dynamically switches video codec without closing sockets.
     void setVideoCodec(core::video::VideoCodecType codec);
 
     /// Dynamically updates video resolution on the fly.
@@ -66,12 +72,27 @@ public slots:
     /// Dynamically updates audio bitrate on the fly.
     void setAudioBitrate(uint32_t kbps);
 
-    /// Dynamically switches audio codec.
+    /// Dynamically switches audio codec without closing sockets.
     void setAudioCodec(core::audio::AudioCodecType codec);
+
+    /// Dynamically updates audio quality profile (Voice vs. Music).
+    void setAudioQualityProfile(core::audio::AudioQualityProfile profile);
+
+    /// Starts recording 1-Hz server telemetry to a CSV file.
+    auto startCsvRecording(const QString& filePath) -> bool;
+
+    /// Stops active CSV telemetry recording.
+    void stopCsvRecording();
 
 signals:
     /// Emitted when streaming status changes.
     void streamingStateChanged(bool active);
+
+    /// Emitted when CSV recording state changes.
+    void csvRecordingStateChanged(bool active);
+
+    /// Emitted when startup or media input validation fails.
+    void errorOccurred(const QString& message);
 
     /// Periodic telemetry report emitted every second.
     void telemetryUpdated(const StreamerTelemetry& telemetry);
@@ -80,11 +101,20 @@ private slots:
     /// Periodic statistics collection slot.
     void onTelemetryTimer();
 
+    /// Handles incoming RTCP Receiver Report feedback from client.
+    void onRtcpFeedback(const core::network::RtcpFeedbackMetrics& feedback);
+
 private:
-    /// Starts video streaming pipeline.
+    /// Creates and opens video input device at capture dimensions.
+    auto openVideoDevice(int captureWidth, int captureHeight) -> bool;
+
+    /// Starts video streaming pipeline and RTCP sender session.
     auto startVideoPipeline() -> bool;
 
-    /// Starts audio streaming pipeline.
+    /// Creates and opens audio input device.
+    auto openAudioDevice(const core::audio::AudioFrameFormat& audioFormat) -> bool;
+
+    /// Starts audio streaming pipeline and RTCP sender session.
     auto startAudioPipeline() -> bool;
 
     /// Releases video resources.
@@ -92,6 +122,18 @@ private:
 
     /// Releases audio resources.
     void stopAudioPipeline();
+
+    /// Resets cumulative and per-second telemetry counters.
+    void resetCounters();
+
+    /// Updates video counters and RTCP SR stats from UDP send batch.
+    void onVideoPacketsSent(const core::network::UdpSendSummary& summary);
+
+    /// Updates audio counters and RTCP SR stats from UDP send batch.
+    void onAudioPacketsSent(const core::network::UdpSendSummary& summary);
+
+    /// Appends one telemetry snapshot row to CSV logger if active.
+    void logTelemetryRow(const StreamerTelemetry& telemetry);
 
     /// Processing iteration on incoming video frames.
     void processVideoFrame();
@@ -102,24 +144,33 @@ private:
     StreamerConfig m_config{};
     std::atomic<bool> m_isStreaming{false};
 
-    // Video pipeline components
     std::unique_ptr<QIODevice> m_videoDevice{};
     std::shared_ptr<core::video::DynamicVideoEncoderStage> m_videoEncoder{};
     std::unique_ptr<core::network::RtcpSenderSession> m_videoRtcp{};
-    core::pipeline::Pipeline<QIODevice*, size_t> m_videoPipeline{};
+    core::pipeline::Pipeline<QIODevice*, core::network::UdpSendSummary> m_videoPipeline{};
 
-    // Audio pipeline components
     std::unique_ptr<QIODevice> m_audioDevice{};
     std::shared_ptr<core::audio::DynamicAudioEncoderStage> m_audioEncoder{};
     std::unique_ptr<core::network::RtcpSenderSession> m_audioRtcp{};
-    core::pipeline::Pipeline<QIODevice*, size_t> m_audioPipeline{};
+    core::pipeline::Pipeline<QIODevice*, core::network::UdpSendSummary> m_audioPipeline{};
 
     std::unique_ptr<QTimer> m_telemetryTimer{};
+    core::utils::ProcessCpuMonitor m_cpuMonitor{};
+    core::utils::CsvMetricsLogger m_csvLogger{};
+
     std::atomic<uint64_t> m_videoPacketsSent{0};
     std::atomic<uint64_t> m_videoBytesSent{0};
+    std::atomic<uint64_t> m_videoOctetsSent{0};
     std::atomic<uint64_t> m_audioPacketsSent{0};
     std::atomic<uint64_t> m_audioBytesSent{0};
-    uint64_t m_lastTotalBytes{0};
+    std::atomic<uint64_t> m_audioOctetsSent{0};
+
+    uint64_t m_lastVideoPackets{0};
+    uint64_t m_lastVideoBytes{0};
+    uint64_t m_lastAudioPackets{0};
+    uint64_t m_lastAudioBytes{0};
+    uint64_t m_telemetryTick{0};
+    core::network::RtcpFeedbackMetrics m_lastFeedback{};
 };
 
 } // namespace app::server

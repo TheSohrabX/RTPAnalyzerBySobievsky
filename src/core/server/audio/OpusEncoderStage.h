@@ -32,6 +32,9 @@ public:
     /// Dynamically updates target bitrate.
     void setBitrate(uint32_t bitrateKbps) override;
 
+    /// Dynamically updates Opus quality profile.
+    void setQualityProfile(AudioQualityProfile profile) override;
+
     /// Returns Opus codec identifier.
     [[nodiscard]] auto codec() const noexcept -> AudioCodecType override;
 

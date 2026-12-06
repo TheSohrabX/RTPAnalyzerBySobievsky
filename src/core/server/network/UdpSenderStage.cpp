@@ -22,29 +22,31 @@ UdpSenderStage::UdpSenderStage(UdpSenderStage&&) noexcept = default;
 /// Move assignment operator.
 auto UdpSenderStage::operator=(UdpSenderStage&&) noexcept -> UdpSenderStage& = default;
 
-/// Transmits RTP packets over UDP and returns total bytes sent.
-auto UdpSenderStage::process(std::vector<RtpPacket> packets) -> std::optional<size_t> {
+/// Transmits RTP packets over UDP and returns detailed batch summary.
+auto UdpSenderStage::process(std::vector<RtpPacket> packets) -> std::optional<UdpSendSummary> {
     if (packets.empty() || !m_socket) {
         return std::nullopt;
     }
 
-    size_t totalBytesSent = 0;
+    UdpSendSummary summary{};
 
     for (const auto& packet : packets) {
         auto wireBytes = packet.serialize();
+
         const auto sent = m_socket->writeDatagram(
-            reinterpret_cast<const char*>(wireBytes.data()),
-            static_cast<qint64>(wireBytes.size()),
-            m_targetAddress,
-            m_config.destinationPort
-        );
+            reinterpret_cast<const char*>(wireBytes.data()), static_cast<qint64>(wireBytes.size()),
+            m_targetAddress, m_config.destinationPort);
 
         if (sent > 0) {
-            totalBytesSent += static_cast<size_t>(sent);
+            ++summary.packetCount;
+            summary.totalWireBytes += static_cast<size_t>(sent);
+            summary.totalPayloadOctets += packet.payload().size();
+            summary.lastRtpTimestamp = packet.timestamp();
+            summary.lastPayloadType = packet.payloadType();
         }
     }
 
-    return totalBytesSent;
+    return summary;
 }
 
 /// Dynamically updates destination IP and port.

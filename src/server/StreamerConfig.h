@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+
 #include <QString>
 
 #include "DynamicAudioEncoderStage.h"
@@ -39,18 +40,27 @@ struct StreamerConfig {
     AudioSourceType audioSource{AudioSourceType::Microphone};
     QString audioFilePath{};
     core::audio::AudioCodecType audioCodec{core::audio::AudioCodecType::Opus};
+    core::audio::AudioQualityProfile audioQuality{core::audio::AudioQualityProfile::Music};
     uint32_t audioBitrateKbps{64};
     uint32_t audioSampleRate{48000};
     uint32_t audioChannels{2};
 };
 
-/// Real-time stream telemetry metrics emitted to UI.
+/// Real-time stream telemetry metrics emitted every second to UI and CSV logger.
 struct StreamerTelemetry {
     uint64_t totalVideoPacketsSent{0};
     uint64_t totalVideoBytesSent{0};
     uint64_t totalAudioPacketsSent{0};
     uint64_t totalAudioBytesSent{0};
+    double videoPacketRatePps{0.0};
+    double audioPacketRatePps{0.0};
+    double videoBitrateKbps{0.0};
+    double audioBitrateKbps{0.0};
     double currentBitrateKbps{0.0};
+    double serverCpuPercent{0.0};
+    double remoteLossPercent{0.0};
+    double remoteJitterMs{0.0};
+    double roundTripTimeMs{0.0};
 };
 
 } // namespace app::server

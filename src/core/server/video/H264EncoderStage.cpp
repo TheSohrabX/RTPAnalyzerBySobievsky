@@ -2,11 +2,29 @@
 
 namespace core::video {
 
+namespace {
+
+/// Builds GStreamer encoder parameters for H.264 from stage configuration.
+auto makeH264Params(const VideoEncoderConfig& config) -> GstVideoEncoderParams {
+    const uint32_t inW = (config.inputWidth > 0) ? config.inputWidth : config.width;
+    const uint32_t inH = (config.inputHeight > 0) ? config.inputHeight : config.height;
+
+    return GstVideoEncoderParams{
+        .encoderPlugin = "x264enc",
+        .inputWidth = inW,
+        .inputHeight = inH,
+        .outputWidth = config.width,
+        .outputHeight = config.height,
+        .fps = config.frameRate,
+        .bitrateKbps = config.bitrateKbps
+    };
+}
+
+} // namespace
+
 /// Constructs H.264 encoder with configuration.
 H264EncoderStage::H264EncoderStage(VideoEncoderConfig config)
-    : m_config{config},
-      m_engine{std::make_unique<GstEncoderEngine>(
-          "x264enc", config.width, config.height, config.frameRate, config.bitrateKbps)} {
+    : m_config{config}, m_engine{std::make_unique<GstEncoderEngine>(makeH264Params(config))} {
 }
 
 /// Destructor.
@@ -18,7 +36,6 @@ H264EncoderStage::H264EncoderStage(H264EncoderStage&&) noexcept = default;
 /// Move assignment operator.
 auto H264EncoderStage::operator=(H264EncoderStage&&) noexcept -> H264EncoderStage& = default;
 
-
 /// Encodes a raw video frame into an H.264 packet.
 auto H264EncoderStage::process(RawVideoFrame frame) -> std::optional<EncodedVideoPacket> {
     if (!frame.isValid() || !m_engine || !m_engine->isOperational()) {
@@ -26,17 +43,13 @@ auto H264EncoderStage::process(RawVideoFrame frame) -> std::optional<EncodedVide
     }
 
     const auto& rawData = frame.payload();
-    auto encodedBytes = m_engine->encodeFrame(rawData.data(), rawData.size(), frame.ptsUs());
+    auto encoded = m_engine->encodeFrame(rawData.data(), rawData.size(), frame.ptsUs());
 
-    if(!encodedBytes.has_value() || encodedBytes->first.empty())
-    {
+    if (!encoded.has_value() || encoded->bytes.empty()) {
         return std::nullopt;
     }
 
-    // const bool isIdr = detectH264Keyframe((*encodedBytes).first);
-    return EncodedVideoPacket {VideoCodecType::H264,
-                               std::move((*encodedBytes).first), frame.ptsUs(),
-                               (*encodedBytes).second};
+    return EncodedVideoPacket{VideoCodecType::H264, std::move(encoded->bytes), frame.ptsUs(), encoded->isKeyFrame};
 }
 
 /// Dynamically updates target bitrate on the live encoder.
@@ -52,20 +65,17 @@ void H264EncoderStage::setBitrate(uint32_t bitrateKbps) {
 void H264EncoderStage::setFrameRate(uint32_t frameRate) {
     m_config.frameRate = frameRate;
 
-    if(m_engine)
-    {
+    if (m_engine) {
         m_engine->updateFrameRate(frameRate);
     }
 }
 
-void
-H264EncoderStage::setResolution(uint32_t width, uint32_t height)
-{
-    m_config.width  = width;
+/// Dynamically updates target resolution.
+void H264EncoderStage::setResolution(uint32_t width, uint32_t height) {
+    m_config.width = width;
     m_config.height = height;
 
-    if(m_engine)
-    {
+    if (m_engine) {
         m_engine->updateResolution(width, height);
     }
 }
@@ -85,11 +95,13 @@ auto H264EncoderStage::detectH264Keyframe(const std::vector<uint8_t>& bytes) noe
     for (size_t i = 0; i + 4 < bytes.size(); ++i) {
         if (bytes[i] == 0 && bytes[i + 1] == 0 && bytes[i + 2] == 1) {
             const uint8_t nalType = bytes[i + 3] & 0x1F;
+
             if (nalType == 5 || nalType == 7) {
                 return true;
             }
         }
     }
+
     return false;
 }
 

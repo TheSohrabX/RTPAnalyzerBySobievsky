@@ -28,6 +28,9 @@ public:
     /// Dynamically updates target bitrate.
     void setBitrate(uint32_t bitrateKbps) override;
 
+    /// Dynamically updates audio quality profile.
+    void setQualityProfile(AudioQualityProfile profile) override;
+
     /// Returns current active codec.
     [[nodiscard]] auto codec() const noexcept -> AudioCodecType override;
 

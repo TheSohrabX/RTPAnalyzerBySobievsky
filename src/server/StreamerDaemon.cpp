@@ -1,6 +1,30 @@
 #include "StreamerDaemon.h"
 
+#include <algorithm>
+#include <iomanip>
+#include <sstream>
+
 namespace app::server {
+
+namespace {
+
+constexpr uint32_t kVideoSsrc = 0x10203040;
+constexpr uint32_t kAudioSsrc = 0x50607080;
+constexpr const char* kServerCsvHeader =
+    "tick_s,video_codec,video_res,video_fps,target_v_kbps,actual_v_kbps,video_pps,"
+    "audio_codec,target_a_kbps,actual_a_kbps,audio_pps,total_kbps,server_cpu_pct,"
+    "remote_loss_pct,remote_jitter_ms,rtt_ms";
+
+/// Computes capture dimensions supporting dynamic upscaling up to 720p cleanly.
+auto resolveCaptureDimensions(int targetW, int targetH) noexcept -> std::pair<int, int> {
+    if (targetW >= 640 && targetH >= 480) {
+        return {std::max(targetW, 1280), std::max(targetH, 720)};
+    }
+
+    return {targetW, targetH};
+}
+
+} // namespace
 
 /// Constructs streamer daemon.
 StreamerDaemon::StreamerDaemon(QObject* parent) : QObject{parent} {
@@ -14,6 +38,11 @@ StreamerDaemon::~StreamerDaemon() {
 /// Checks if currently streaming.
 auto StreamerDaemon::isStreaming() const noexcept -> bool {
     return m_isStreaming.load();
+}
+
+/// Checks if CSV metrics logging is currently active.
+auto StreamerDaemon::isCsvRecording() const noexcept -> bool {
+    return m_csvLogger.isActive();
 }
 
 /// Sets the destination IP/host for subsequent streaming sessions.
@@ -33,30 +62,33 @@ auto StreamerDaemon::start(const StreamerConfig& config) -> bool {
     }
 
     m_config = config;
+    resetCounters();
 
     if (!startVideoPipeline()) {
+        emit errorOccurred(
+            m_config.videoSource == VideoSourceType::File
+                ? QStringLiteral("Video file could not be opened. Select a valid .mp4/.mkv file or click 'Load Sample'.")
+                : QStringLiteral("Webcam device could not be opened."));
+
         stop();
         return false;
     }
 
     if (!startAudioPipeline()) {
+        emit errorOccurred(
+            m_config.audioSource == AudioSourceType::File
+                ? QStringLiteral("Audio file could not be opened. Select a valid .wav/.mp3 file or click 'Load Sample'.")
+                : QStringLiteral("Microphone device could not be opened."));
+
         stop();
         return false;
     }
 
-    m_videoPacketsSent = 0;
-    m_videoBytesSent = 0;
-    m_audioPacketsSent = 0;
-    m_audioBytesSent = 0;
-    m_lastTotalBytes = 0;
-
     m_telemetryTimer = std::make_unique<QTimer>(this);
     connect(m_telemetryTimer.get(), &QTimer::timeout, this, &StreamerDaemon::onTelemetryTimer);
     m_telemetryTimer->start(1000);
-
     m_isStreaming.store(true);
     emit streamingStateChanged(true);
-
     return true;
 }
 
@@ -75,192 +107,161 @@ void StreamerDaemon::stop() {
 
     stopVideoPipeline();
     stopAudioPipeline();
-
     emit streamingStateChanged(false);
 }
 
-/// Starts video streaming pipeline.
+/// Resets cumulative and per-second telemetry counters.
+void StreamerDaemon::resetCounters() {
+    m_videoPacketsSent = 0;
+    m_videoBytesSent = 0;
+    m_videoOctetsSent = 0;
+    m_audioPacketsSent = 0;
+    m_audioBytesSent = 0;
+    m_audioOctetsSent = 0;
+    m_lastVideoPackets = 0;
+    m_lastVideoBytes = 0;
+    m_lastAudioPackets = 0;
+    m_lastAudioBytes = 0;
+    m_telemetryTick = 0;
+    m_lastFeedback = {};
+    m_cpuMonitor.reset();
+}
+
+/// Creates and opens video input device at capture dimensions.
+auto StreamerDaemon::openVideoDevice(int captureWidth, int captureHeight) -> bool {
+    const int captureFps = std::max(m_config.videoFps, 30);
+
+    if (m_config.videoSource == VideoSourceType::Webcam) {
+        const core::video::CameraDeviceConfig camCfg{captureWidth, captureHeight, captureFps};
+        m_videoDevice = std::make_unique<core::video::CameraIODevice>(camCfg);
+    } else {
+        const core::video::FileVideoConfig fileCfg{m_config.videoFilePath, captureWidth, captureHeight, captureFps,
+                                                   true};
+
+        m_videoDevice = std::make_unique<core::video::FileVideoDevice>(fileCfg);
+    }
+
+    return m_videoDevice->open(QIODevice::ReadOnly);
+}
+
+/// Starts video streaming pipeline and RTCP sender session.
 auto StreamerDaemon::startVideoPipeline() -> bool {
-    if(m_config.videoSource == VideoSourceType::Webcam)
-    {
-        core::video::CameraDeviceConfig camConfig{
-            .width = m_config.videoWidth,
-            .height = m_config.videoHeight,
-            .frameRate = m_config.videoFps
-        };
+    const auto [capW, capH] = resolveCaptureDimensions(m_config.videoWidth, m_config.videoHeight);
 
-        m_videoDevice =
-          std::make_unique<core::video::CameraIODevice>(camConfig);
-    }
-    else
-    {
-        (void)(m_config.videoSource == VideoSourceType::Webcam);
-
-        core::video::FileVideoConfig fileConfig{
-            .filePath = m_config.videoFilePath,
-            .width = m_config.videoWidth,
-            .height = m_config.videoHeight,
-            .frameRate = m_config.videoFps,
-            .loop = true
-        };
-
-        m_videoDevice =
-          std::make_unique<core::video::FileVideoDevice>(fileConfig);
-    }
-
-    if(!m_videoDevice->open(QIODevice::ReadOnly))
-    {
+    if (!openVideoDevice(capW, capH)) {
         return false;
     }
 
-    core::video::VideoCaptureConfig captureConfig{
-        .format = core::video::VideoFrameFormat{
-            .width = static_cast<uint32_t>(m_config.videoWidth),
-            .height = static_cast<uint32_t>(m_config.videoHeight),
-            .frameRate = static_cast<uint32_t>(m_config.videoFps),
-            .pixelFormat = core::video::PixelFormat::Rgb24
-        },
-        .expectedFrameBytes = static_cast<size_t>(m_config.videoWidth) * m_config.videoHeight * 3
+    const core::video::VideoCaptureConfig capCfg{
+        .format = {static_cast<uint32_t>(capW), static_cast<uint32_t>(capH), 30, core::video::PixelFormat::Rgb24},
+        .expectedFrameBytes = static_cast<size_t>(capW) * static_cast<size_t>(capH) * 3
     };
 
-    core::video::VideoEncoderConfig encoderConfig{
+    const core::video::VideoEncoderConfig encCfg{
         .codec = m_config.videoCodec,
+        .inputWidth = static_cast<uint32_t>(capW),
+        .inputHeight = static_cast<uint32_t>(capH),
         .width = static_cast<uint32_t>(m_config.videoWidth),
         .height = static_cast<uint32_t>(m_config.videoHeight),
         .frameRate = static_cast<uint32_t>(m_config.videoFps),
         .bitrateKbps = m_config.videoBitrateKbps
     };
-    m_videoEncoder = std::make_shared<core::video::DynamicVideoEncoderStage>(encoderConfig);
 
-    core::network::VideoRtpConfig rtpConfig{
-        .payloadTypeH264 = 96,
-        .payloadTypeVp8 = 97,
-        .ssrc = 0x10203040
-    };
+    m_videoEncoder = std::make_shared<core::video::DynamicVideoEncoderStage>(encCfg);
+    const core::network::VideoRtpConfig rtpCfg{96, 97, kVideoSsrc};
+    const core::network::UdpTransportConfig udpCfg{m_config.destinationHost.toStdString(), m_config.videoPort};
 
-    core::network::UdpTransportConfig udpConfig{
-        .destinationIp = m_config.destinationHost.toStdString(),
-        .destinationPort = m_config.videoPort
-    };
-
-    // Construct the video Pipeline using .then()
     m_videoPipeline = core::pipeline::makePipeline<QIODevice*, core::video::RawVideoFrame>(
-                          core::video::VideoFrameCaptureStage{captureConfig})
-                      .then<core::video::EncodedVideoPacket>(m_videoEncoder)
-                      .then<std::vector<core::network::RtpPacket>>(
-                          core::network::VideoRtpPayloaderStage{rtpConfig})
-                      .then<size_t>(core::network::UdpSenderStage{udpConfig});
+                          core::video::VideoFrameCaptureStage{capCfg})
+                          .then<core::video::EncodedVideoPacket>(m_videoEncoder)
+                          .then<std::vector<core::network::RtpPacket>>(core::network::VideoRtpPayloaderStage{rtpCfg})
+                          .then<core::network::UdpSendSummary>(core::network::UdpSenderStage{udpCfg});
 
-    m_videoPipeline.setOutputListener([this](const size_t& bytesSent) {
-        m_videoBytesSent += bytesSent;
-        ++m_videoPacketsSent;
+    m_videoPipeline.setOutputListener([this](const core::network::UdpSendSummary& s) { onVideoPacketsSent(s); });
+    const core::network::RtcpSenderConfig rtcpCfg{kVideoSsrc, m_config.destinationHost, m_config.videoRtcpPort, 1000,
+                                                  90000};
 
-        if (m_videoRtcp) {
-            const auto now = std::chrono::steady_clock::now().time_since_epoch();
-            const auto ptsUs = std::chrono::duration_cast<std::chrono::microseconds>(now).count();
-            const auto rtpTs = static_cast<uint32_t>((ptsUs * 90) / 1000);
+    m_videoRtcp = std::make_unique<core::network::RtcpSenderSession>(rtcpCfg);
+    connect(m_videoRtcp.get(), &core::network::RtcpSenderSession::feedbackReceived, this,
+            &StreamerDaemon::onRtcpFeedback);
 
-            m_videoRtcp->updateStreamStats(rtpTs,
-                                           static_cast<uint32_t>(m_videoPacketsSent.load()),
-                                           static_cast<uint32_t>(m_videoBytesSent.load()));
-        }
-    });
-
-    core::network::RtcpSenderConfig rtcpConfig{
-        .ssrc = 0x10203040,
-        .destinationHost = m_config.destinationHost,
-        .destinationPort = m_config.videoRtcpPort,
-        .intervalMs = 1000
-    };
-
-    m_videoRtcp =
-      std::make_unique<core::network::RtcpSenderSession>(rtcpConfig);
     m_videoRtcp->start();
-
     connect(m_videoDevice.get(), &QIODevice::readyRead, this, &StreamerDaemon::processVideoFrame);
-
     return true;
 }
 
-/// Starts audio streaming pipeline.
-auto StreamerDaemon::startAudioPipeline() -> bool {
-    core::audio::AudioFrameFormat audioFormat{
-        .sampleRate = m_config.audioSampleRate,
-        .channelCount = m_config.audioChannels,
-        .frameDurationMs = 20,
-        .sampleFormat = core::audio::AudioSampleFormat::S16Le
-    };
-
+/// Creates and opens audio input device.
+auto StreamerDaemon::openAudioDevice(const core::audio::AudioFrameFormat& audioFormat) -> bool {
     if (m_config.audioSource == AudioSourceType::Microphone) {
         m_audioDevice = std::make_unique<core::audio::MicrophoneIODevice>(audioFormat);
     } else {
-        core::audio::FileAudioConfig fileConfig{
-            .filePath = m_config.audioFilePath,
-            .format = audioFormat,
-            .loop = true
-        };
-        m_audioDevice = std::make_unique<core::audio::FileAudioDevice>(fileConfig);
+        const core::audio::FileAudioConfig fileCfg{m_config.audioFilePath, audioFormat, true};
+        m_audioDevice = std::make_unique<core::audio::FileAudioDevice>(fileCfg);
     }
 
-    if (!m_audioDevice->open(QIODevice::ReadOnly)) {
+    return m_audioDevice->open(QIODevice::ReadOnly);
+}
+
+/// Starts audio streaming pipeline and RTCP sender session.
+auto StreamerDaemon::startAudioPipeline() -> bool {
+    const core::audio::AudioFrameFormat fmt{m_config.audioSampleRate, m_config.audioChannels, 20,
+                                            core::audio::AudioSampleFormat::S16Le};
+
+    if (!openAudioDevice(fmt)) {
         return false;
     }
 
-    core::audio::AudioEncoderConfig encoderConfig{
-        .codec = m_config.audioCodec,
-        .sampleRate = m_config.audioSampleRate,
-        .channelCount = m_config.audioChannels,
-        .bitrateKbps = m_config.audioBitrateKbps
-    };
-    m_audioEncoder = std::make_shared<core::audio::DynamicAudioEncoderStage>(encoderConfig);
+    const core::audio::AudioEncoderConfig encCfg{m_config.audioCodec, m_config.audioSampleRate, m_config.audioChannels,
+                                                 m_config.audioBitrateKbps, m_config.audioQuality};
 
-    core::network::AudioRtpConfig rtpConfig{
-        .payloadTypeOpus = 98,
-        .payloadTypePcmu = 0,
-        .ssrc = 0x50607080
-    };
+    m_audioEncoder = std::make_shared<core::audio::DynamicAudioEncoderStage>(encCfg);
+    const core::network::AudioRtpConfig rtpCfg{98, 0, kAudioSsrc};
+    const core::network::UdpTransportConfig udpCfg{m_config.destinationHost.toStdString(), m_config.audioPort};
 
-    core::network::UdpTransportConfig udpConfig{
-        .destinationIp = m_config.destinationHost.toStdString(),
-        .destinationPort = m_config.audioPort
-    };
-
-    // Construct the audio Pipeline using .then()
     m_audioPipeline = core::pipeline::makePipeline<QIODevice*, core::audio::RawAudioFrame>(
-                          core::audio::AudioFrameCaptureStage{audioFormat})
-                      .then<core::audio::EncodedAudioPacket>(m_audioEncoder)
-                      .then<std::vector<core::network::RtpPacket>>(
-                          core::network::AudioRtpPayloaderStage{rtpConfig})
-                      .then<size_t>(core::network::UdpSenderStage{udpConfig});
+                          core::audio::AudioFrameCaptureStage{fmt})
+                          .then<core::audio::EncodedAudioPacket>(m_audioEncoder)
+                          .then<std::vector<core::network::RtpPacket>>(core::network::AudioRtpPayloaderStage{rtpCfg})
+                          .then<core::network::UdpSendSummary>(core::network::UdpSenderStage{udpCfg});
 
-    m_audioPipeline.setOutputListener([this](const size_t& bytesSent) {
-        m_audioBytesSent += bytesSent;
-        ++m_audioPacketsSent;
+    m_audioPipeline.setOutputListener([this](const core::network::UdpSendSummary& s) { onAudioPacketsSent(s); });
+    const uint32_t clk = (m_config.audioCodec == core::audio::AudioCodecType::Pcmu) ? 8000U : 48000U;
+    const core::network::RtcpSenderConfig rtcpCfg{kAudioSsrc, m_config.destinationHost, m_config.audioRtcpPort, 1000,
+                                                  clk};
 
-        if (m_audioRtcp) {
-            const auto now = std::chrono::steady_clock::now().time_since_epoch();
-            const auto ptsUs = std::chrono::duration_cast<std::chrono::microseconds>(now).count();
-            const uint32_t clockRate = (m_config.audioCodec == core::audio::AudioCodecType::Pcmu) ? 8000 : 48000;
-            const auto rtpTs = static_cast<uint32_t>((ptsUs * clockRate) / 1000000);
-
-            m_audioRtcp->updateStreamStats(rtpTs,
-                                           static_cast<uint32_t>(m_audioPacketsSent.load()),
-                                           static_cast<uint32_t>(m_audioBytesSent.load()));
-        }
-    });
-
-    core::network::RtcpSenderConfig rtcpConfig{
-        .ssrc = 0x50607080,
-        .destinationHost = m_config.destinationHost,
-        .destinationPort = m_config.audioRtcpPort,
-        .intervalMs = 1000
-    };
-    m_audioRtcp = std::make_unique<core::network::RtcpSenderSession>(rtcpConfig);
+    m_audioRtcp = std::make_unique<core::network::RtcpSenderSession>(rtcpCfg);
     m_audioRtcp->start();
-
     connect(m_audioDevice.get(), &QIODevice::readyRead, this, &StreamerDaemon::processAudioFrame);
-
     return true;
+}
+
+/// Updates video counters and RTCP SR stats from UDP send batch.
+void StreamerDaemon::onVideoPacketsSent(const core::network::UdpSendSummary& summary) {
+    const uint64_t pkts = m_videoPacketsSent.fetch_add(summary.packetCount) + summary.packetCount;
+    m_videoBytesSent.fetch_add(summary.totalWireBytes);
+    const uint64_t octets = m_videoOctetsSent.fetch_add(summary.totalPayloadOctets) + summary.totalPayloadOctets;
+
+    if (m_videoRtcp) {
+        m_videoRtcp->updateStreamStats(summary.lastRtpTimestamp, static_cast<uint32_t>(pkts),
+                                       static_cast<uint32_t>(octets));
+    }
+}
+
+/// Updates audio counters and RTCP SR stats from UDP send batch.
+void StreamerDaemon::onAudioPacketsSent(const core::network::UdpSendSummary& summary) {
+    const uint64_t pkts = m_audioPacketsSent.fetch_add(summary.packetCount) + summary.packetCount;
+    m_audioBytesSent.fetch_add(summary.totalWireBytes);
+    const uint64_t octets = m_audioOctetsSent.fetch_add(summary.totalPayloadOctets) + summary.totalPayloadOctets;
+
+    if (m_audioRtcp) {
+        m_audioRtcp->updateStreamStats(summary.lastRtpTimestamp, static_cast<uint32_t>(pkts),
+                                       static_cast<uint32_t>(octets));
+    }
+}
+
+/// Handles incoming RTCP Receiver Report feedback from client.
+void StreamerDaemon::onRtcpFeedback(const core::network::RtcpFeedbackMetrics& feedback) {
+    m_lastFeedback = feedback;
 }
 
 /// Releases video resources.
@@ -293,14 +294,14 @@ void StreamerDaemon::stopAudioPipeline() {
     m_audioEncoder.reset();
 }
 
-/// Processing iteration on incoming video frames using the composite Pipeline.
+/// Processing iteration on incoming video frames.
 void StreamerDaemon::processVideoFrame() {
     if (m_videoDevice && m_videoDevice->isOpen()) {
         m_videoPipeline.process(m_videoDevice.get());
     }
 }
 
-/// Processing iteration on incoming audio chunks using the composite Pipeline.
+/// Processing iteration on incoming audio chunks.
 void StreamerDaemon::processAudioFrame() {
     const auto neededBytes = static_cast<qint64>((m_config.audioSampleRate * m_config.audioChannels * 2 * 20) / 1000);
 
@@ -318,7 +319,7 @@ void StreamerDaemon::setVideoBitrate(uint32_t kbps) {
     }
 }
 
-/// Dynamically switches video codec.
+/// Dynamically switches video codec without closing sockets.
 void StreamerDaemon::setVideoCodec(core::video::VideoCodecType codec) {
     m_config.videoCodec = codec;
 
@@ -327,25 +328,21 @@ void StreamerDaemon::setVideoCodec(core::video::VideoCodecType codec) {
     }
 }
 
-void
-StreamerDaemon::setVideoResolution(uint32_t width, uint32_t height)
-{
-    m_config.videoWidth  = width;
-    m_config.videoHeight = height;
+/// Dynamically updates video resolution on the fly.
+void StreamerDaemon::setVideoResolution(uint32_t width, uint32_t height) {
+    m_config.videoWidth = static_cast<int>(width);
+    m_config.videoHeight = static_cast<int>(height);
 
-    if(m_videoEncoder)
-    {
+    if (m_videoEncoder) {
         m_videoEncoder->setResolution(width, height);
     }
 }
 
-void
-StreamerDaemon::setVideoFrameRate(uint32_t fps)
-{
-    m_config.videoFps = fps;
+/// Dynamically updates video framerate on the fly.
+void StreamerDaemon::setVideoFrameRate(uint32_t fps) {
+    m_config.videoFps = static_cast<int>(fps);
 
-    if(m_videoEncoder)
-    {
+    if (m_videoEncoder) {
         m_videoEncoder->setFrameRate(fps);
     }
 }
@@ -359,32 +356,93 @@ void StreamerDaemon::setAudioBitrate(uint32_t kbps) {
     }
 }
 
-/// Dynamically switches audio codec.
+/// Dynamically switches audio codec without closing sockets.
 void StreamerDaemon::setAudioCodec(core::audio::AudioCodecType codec) {
     m_config.audioCodec = codec;
 
     if (m_audioEncoder) {
         m_audioEncoder->switchCodec(codec);
     }
+
+    if (m_audioRtcp) {
+        m_audioRtcp->setClockRate((codec == core::audio::AudioCodecType::Pcmu) ? 8000U : 48000U);
+    }
+}
+
+/// Dynamically updates audio quality profile (Voice vs. Music).
+void StreamerDaemon::setAudioQualityProfile(core::audio::AudioQualityProfile profile) {
+    m_config.audioQuality = profile;
+
+    if (m_audioEncoder) {
+        m_audioEncoder->setQualityProfile(profile);
+    }
+}
+
+/// Starts recording 1-Hz server telemetry to a CSV file.
+auto StreamerDaemon::startCsvRecording(const QString& filePath) -> bool {
+    const bool ok = m_csvLogger.start(filePath.toStdString(), kServerCsvHeader);
+    emit csvRecordingStateChanged(ok);
+    return ok;
+}
+
+/// Stops active CSV telemetry recording.
+void StreamerDaemon::stopCsvRecording() {
+    m_csvLogger.stop();
+    emit csvRecordingStateChanged(false);
 }
 
 /// Periodic statistics collection slot.
 void StreamerDaemon::onTelemetryTimer() {
-    const uint64_t currentTotalBytes = m_videoBytesSent.load() + m_audioBytesSent.load();
-    const uint64_t deltaBytes = (currentTotalBytes >= m_lastTotalBytes) ? (currentTotalBytes - m_lastTotalBytes) : 0;
-    m_lastTotalBytes = currentTotalBytes;
+    const uint64_t vPkts = m_videoPacketsSent.load();
+    const uint64_t vBytes = m_videoBytesSent.load();
+    const uint64_t aPkts = m_audioPacketsSent.load();
+    const uint64_t aBytes = m_audioBytesSent.load();
 
-    const double currentKbps = static_cast<double>(deltaBytes * 8) / 1000.0;
+    const double vKbps = static_cast<double>((vBytes - m_lastVideoBytes) * 8) / 1000.0;
+    const double aKbps = static_cast<double>((aBytes - m_lastAudioBytes) * 8) / 1000.0;
 
-    StreamerTelemetry telemetry{
-        .totalVideoPacketsSent = m_videoPacketsSent.load(),
-        .totalVideoBytesSent = m_videoBytesSent.load(),
-        .totalAudioPacketsSent = m_audioPacketsSent.load(),
-        .totalAudioBytesSent = m_audioBytesSent.load(),
-        .currentBitrateKbps = currentKbps
+    const StreamerTelemetry telemetry{
+        .totalVideoPacketsSent = vPkts,
+        .totalVideoBytesSent = vBytes,
+        .totalAudioPacketsSent = aPkts,
+        .totalAudioBytesSent = aBytes,
+        .videoPacketRatePps = static_cast<double>(vPkts - m_lastVideoPackets),
+        .audioPacketRatePps = static_cast<double>(aPkts - m_lastAudioPackets),
+        .videoBitrateKbps = vKbps,
+        .audioBitrateKbps = aKbps,
+        .currentBitrateKbps = vKbps + aKbps,
+        .serverCpuPercent = m_cpuMonitor.sampleCpuPercent(),
+        .remoteLossPercent = m_lastFeedback.fractionLostPercent,
+        .remoteJitterMs = m_lastFeedback.interarrivalJitterMs,
+        .roundTripTimeMs = m_lastFeedback.roundTripTimeMs
     };
 
+    m_lastVideoPackets = vPkts;
+    m_lastVideoBytes = vBytes;
+    m_lastAudioPackets = aPkts;
+    m_lastAudioBytes = aBytes;
+    ++m_telemetryTick;
+    logTelemetryRow(telemetry);
     emit telemetryUpdated(telemetry);
+}
+
+/// Appends one telemetry snapshot row to CSV logger if active.
+void StreamerDaemon::logTelemetryRow(const StreamerTelemetry& t) {
+    if (!m_csvLogger.isActive()) {
+        return;
+    }
+
+    const char* vCodec = (m_config.videoCodec == core::video::VideoCodecType::VP8) ? "VP8" : "H264";
+    const char* aCodec = (m_config.audioCodec == core::audio::AudioCodecType::Pcmu) ? "PCMU" : "Opus";
+    std::ostringstream oss;
+
+    oss << std::fixed << std::setprecision(2) << m_telemetryTick << ',' << vCodec << ',' << m_config.videoWidth << 'x'
+        << m_config.videoHeight << ',' << m_config.videoFps << ',' << m_config.videoBitrateKbps << ','
+        << t.videoBitrateKbps << ',' << t.videoPacketRatePps << ',' << aCodec << ',' << m_config.audioBitrateKbps << ','
+        << t.audioBitrateKbps << ',' << t.audioPacketRatePps << ',' << t.currentBitrateKbps << ','
+        << t.serverCpuPercent << ',' << t.remoteLossPercent << ',' << t.remoteJitterMs << ',' << t.roundTripTimeMs;
+
+    m_csvLogger.writeRow(oss.str());
 }
 
 } // namespace app::server

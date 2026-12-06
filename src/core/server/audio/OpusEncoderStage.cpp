@@ -2,11 +2,24 @@
 
 namespace core::audio {
 
+namespace {
+
+/// Builds GStreamer encoder parameters for Opus from stage configuration.
+auto makeOpusParams(const AudioEncoderConfig& config) -> GstAudioEncoderParams {
+    return GstAudioEncoderParams{
+        .encoderPlugin = "opusenc",
+        .sampleRate = config.sampleRate,
+        .channels = config.channelCount,
+        .bitrateKbps = config.bitrateKbps,
+        .qualityProfile = config.qualityProfile
+    };
+}
+
+} // namespace
+
 /// Constructs Opus encoder with configuration.
 OpusEncoderStage::OpusEncoderStage(AudioEncoderConfig config)
-    : m_config{config},
-      m_engine{std::make_unique<GstAudioEncoderEngine>(
-          "opusenc", config.sampleRate, config.channelCount, config.bitrateKbps)} {
+    : m_config{config}, m_engine{std::make_unique<GstAudioEncoderEngine>(makeOpusParams(config))} {
 }
 
 /// Destructor.
@@ -40,6 +53,15 @@ void OpusEncoderStage::setBitrate(uint32_t bitrateKbps) {
 
     if (m_engine) {
         m_engine->updateBitrate(bitrateKbps);
+    }
+}
+
+/// Dynamically updates Opus quality profile.
+void OpusEncoderStage::setQualityProfile(AudioQualityProfile profile) {
+    m_config.qualityProfile = profile;
+
+    if (m_engine) {
+        m_engine->updateQualityProfile(profile);
     }
 }
 

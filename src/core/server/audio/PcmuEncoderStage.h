@@ -32,6 +32,9 @@ public:
     /// Bitrate is standard 64 kbps for PCMU (no-op).
     void setBitrate(uint32_t bitrateKbps) override;
 
+    /// Quality profile is fixed for G.711 PCMU (no-op).
+    void setQualityProfile(AudioQualityProfile profile) override;
+
     /// Returns PCMU codec identifier.
     [[nodiscard]] auto codec() const noexcept -> AudioCodecType override;
 

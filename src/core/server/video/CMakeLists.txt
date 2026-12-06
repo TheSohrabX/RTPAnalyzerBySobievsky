@@ -29,4 +29,5 @@ target_link_libraries(core_server_video PUBLIC
     Qt6::Multimedia
     PkgConfig::GST
     PkgConfig::GST_APP
+    PkgConfig::GST_VIDEO
 )

@@ -49,9 +49,13 @@ public:
     void setPayloadTypeVp8(uint8_t pt);
 
 private:
+    /// Applies continuous monotonic sequence numbers across codec switches.
+    void stampContinuousSequence(std::vector<RtpPacket>& packets) noexcept;
+
     VideoRtpConfig m_config{};
     std::unique_ptr<GstRtpPayloaderEngine> m_h264Engine{};
     std::unique_ptr<GstRtpPayloaderEngine> m_vp8Engine{};
+    uint16_t m_nextSequenceNumber{1};
 };
 
 } // namespace core::network

@@ -1,15 +1,17 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
 
 #include <QByteArray>
 #include <QIODevice>
 #include <QString>
+#include <QTimer>
 
-#include <gst/gst.h>
 #include <gst/app/gstappsink.h>
+#include <gst/gst.h>
 
 #include "RawAudioFrame.h"
 
@@ -22,7 +24,7 @@ struct FileAudioConfig {
     bool loop{true};
 };
 
-/// Custom QIODevice streaming decoded uncompressed PCM audio from a media file via GStreamer.
+/// Custom QIODevice streaming decoded PCM audio from a media file via GStreamer.
 class FileAudioDevice : public QIODevice {
     Q_OBJECT
 
@@ -55,12 +57,19 @@ protected:
     /// Writing is unsupported on file audio device.
     auto writeData(const char* data, qint64 maxSize) -> qint64 override;
 
+private slots:
+    /// Polls GStreamer bus for EOS messages to trigger seamless looping.
+    void pollBusMessages();
+
 private:
     /// Builds GStreamer uridecodebin/audioconvert pipeline.
     auto buildPipeline() -> bool;
 
-    /// Tears down GStreamer pipeline.
+    /// Tears down GStreamer pipeline and bus timer.
     void tearDownPipeline();
+
+    /// Handles end-of-stream by seeking to start when looping is enabled.
+    void handleEndOfStream();
 
     /// Internal handler when a new sample is extracted from appsink.
     void onNewSample();
@@ -71,6 +80,7 @@ private:
     FileAudioConfig m_config{};
     GstElement* m_pipeline{nullptr};
     GstElement* m_sink{nullptr};
+    std::unique_ptr<QTimer> m_busTimer{nullptr};
 
     mutable std::mutex m_mutex{};
     QByteArray m_audioBuffer{};

@@ -19,8 +19,17 @@ struct UdpTransportConfig {
     uint16_t destinationPort{5004};
 };
 
+/// Summary of a transmitted batch of RTP datagrams.
+struct UdpSendSummary {
+    size_t packetCount{0};
+    size_t totalWireBytes{0};
+    size_t totalPayloadOctets{0};
+    uint32_t lastRtpTimestamp{0};
+    uint8_t lastPayloadType{0};
+};
+
 /// Pipeline stage that transmits a batch of RTP datagrams over UDP socket.
-class UdpSenderStage : public core::pipeline::IPipelineStage<std::vector<RtpPacket>, size_t> {
+class UdpSenderStage : public core::pipeline::IPipelineStage<std::vector<RtpPacket>, UdpSendSummary> {
 public:
     /// Constructs UDP sender stage.
     explicit UdpSenderStage(UdpTransportConfig config);
@@ -34,8 +43,8 @@ public:
     /// Move assignment operator.
     auto operator=(UdpSenderStage&&) noexcept -> UdpSenderStage&;
 
-    /// Transmits RTP packets over UDP and returns total bytes sent.
-    auto process(std::vector<RtpPacket> packets) -> std::optional<size_t> override;
+    /// Transmits RTP packets over UDP and returns detailed batch summary.
+    auto process(std::vector<RtpPacket> packets) -> std::optional<UdpSendSummary> override;
 
     /// Dynamically updates destination IP and port.
     void updateDestination(const std::string& ip, uint16_t port);

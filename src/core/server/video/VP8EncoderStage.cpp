@@ -2,11 +2,29 @@
 
 namespace core::video {
 
+namespace {
+
+/// Builds GStreamer encoder parameters for VP8 from stage configuration.
+auto makeVp8Params(const VideoEncoderConfig& config) -> GstVideoEncoderParams {
+    const uint32_t inW = (config.inputWidth > 0) ? config.inputWidth : config.width;
+    const uint32_t inH = (config.inputHeight > 0) ? config.inputHeight : config.height;
+
+    return GstVideoEncoderParams{
+        .encoderPlugin = "vp8enc",
+        .inputWidth = inW,
+        .inputHeight = inH,
+        .outputWidth = config.width,
+        .outputHeight = config.height,
+        .fps = config.frameRate,
+        .bitrateKbps = config.bitrateKbps
+    };
+}
+
+} // namespace
+
 /// Constructs VP8 encoder with configuration.
 VP8EncoderStage::VP8EncoderStage(VideoEncoderConfig config)
-    : m_config{config},
-      m_engine{std::make_unique<GstEncoderEngine>(
-          "vp8enc", config.width, config.height, config.frameRate, config.bitrateKbps)} {
+    : m_config{config}, m_engine{std::make_unique<GstEncoderEngine>(makeVp8Params(config))} {
 }
 
 /// Destructor.
@@ -19,17 +37,13 @@ auto VP8EncoderStage::process(RawVideoFrame frame) -> std::optional<EncodedVideo
     }
 
     const auto& rawData = frame.payload();
-    auto encodedBytes = m_engine->encodeFrame(rawData.data(), rawData.size(), frame.ptsUs());
+    auto encoded = m_engine->encodeFrame(rawData.data(), rawData.size(), frame.ptsUs());
 
-    if(!encodedBytes.has_value() || encodedBytes->first.empty())
-    {
+    if (!encoded.has_value() || encoded->bytes.empty()) {
         return std::nullopt;
     }
 
-    // const bool isKeyframe = ((*encodedBytes)[0] & 0x01) == 0;
-    return EncodedVideoPacket {VideoCodecType::VP8,
-                               std::move(encodedBytes->first), frame.ptsUs(),
-                               encodedBytes->second};
+    return EncodedVideoPacket{VideoCodecType::VP8, std::move(encoded->bytes), frame.ptsUs(), encoded->isKeyFrame};
 }
 
 /// Dynamically updates target bitrate on the live encoder.
@@ -45,20 +59,17 @@ void VP8EncoderStage::setBitrate(uint32_t bitrateKbps) {
 void VP8EncoderStage::setFrameRate(uint32_t frameRate) {
     m_config.frameRate = frameRate;
 
-    if(m_engine)
-    {
+    if (m_engine) {
         m_engine->updateFrameRate(frameRate);
     }
 }
 
-void
-VP8EncoderStage::setResolution(uint32_t width, uint32_t height)
-{
-    m_config.width  = width;
+/// Dynamically updates target resolution.
+void VP8EncoderStage::setResolution(uint32_t width, uint32_t height) {
+    m_config.width = width;
     m_config.height = height;
 
-    if(m_engine)
-    {
+    if (m_engine) {
         m_engine->updateResolution(width, height);
     }
 }

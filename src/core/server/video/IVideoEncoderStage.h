@@ -13,6 +13,8 @@ namespace core::video {
 /// Dynamic configuration parameters for video encoding.
 struct VideoEncoderConfig {
     VideoCodecType codec{VideoCodecType::H264};
+    uint32_t inputWidth{640};
+    uint32_t inputHeight{480};
     uint32_t width{640};
     uint32_t height{480};
     uint32_t frameRate{30};

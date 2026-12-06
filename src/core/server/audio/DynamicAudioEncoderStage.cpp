@@ -30,8 +30,18 @@ void DynamicAudioEncoderStage::switchCodec(AudioCodecType newCodec) {
 /// Dynamically updates target bitrate.
 void DynamicAudioEncoderStage::setBitrate(uint32_t bitrateKbps) {
     m_config.bitrateKbps = bitrateKbps;
+
     if (m_activeEncoder) {
         m_activeEncoder->setBitrate(bitrateKbps);
+    }
+}
+
+/// Dynamically updates audio quality profile.
+void DynamicAudioEncoderStage::setQualityProfile(AudioQualityProfile profile) {
+    m_config.qualityProfile = profile;
+
+    if (m_activeEncoder) {
+        m_activeEncoder->setQualityProfile(profile);
     }
 }
 

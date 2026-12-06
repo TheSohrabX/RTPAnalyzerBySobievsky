@@ -1,30 +1,45 @@
 #include "GstEncoderEngine.h"
 
 #include <cstring>
-#include <string>
 
 namespace core::video {
 
-/// Constructs engine with given video parameters.
-GstEncoderEngine::GstEncoderEngine(const char* encoder, uint32_t w, uint32_t h, uint32_t fps, uint32_t bitrate)
-    : m_fps{fps} {
+namespace {
+
+constexpr GstClockTime kPullSampleTimeoutNs = 150 * GST_MSECOND;
+constexpr uint64_t kFrameGateToleranceNum = 850'000ULL;
+
+/// Safely unreferences and clears a GStreamer element pointer.
+template <typename T>
+void releaseGstRef(T*& ptr) noexcept {
+    if (ptr) {
+        gst_object_unref(ptr);
+        ptr = nullptr;
+    }
+}
+
+} // namespace
+
+/// Constructs engine with given video encoder parameters.
+GstEncoderEngine::GstEncoderEngine(GstVideoEncoderParams params) : m_params{std::move(params)} {
     if (!gst_is_initialized()) {
         gst_init(nullptr, nullptr);
     }
 
-    buildPipeline(encoder, w, h, fps, bitrate);
+    buildPipeline();
 }
 
-/// Destructor stops pipeline and releases GStreamer elements.
+/// Destructor stops pipeline and releases all GStreamer references.
 GstEncoderEngine::~GstEncoderEngine() {
-    if (m_pipeline) {
-        gst_element_set_state(m_pipeline, GST_STATE_NULL);
-        gst_object_unref(m_pipeline);
-    }
+    std::lock_guard<std::mutex> lock{m_mutex};
+    tearDownPipeline();
 }
 
-/// Dynamically updates target bitrate on live encoder element.
+/// Dynamically updates target bitrate on the live encoder element.
 void GstEncoderEngine::updateBitrate(uint32_t bitrateKbps) {
+    std::lock_guard<std::mutex> lock{m_mutex};
+    m_params.bitrateKbps = bitrateKbps;
+
     if (!m_encoderElement) {
         return;
     }
@@ -36,125 +51,175 @@ void GstEncoderEngine::updateBitrate(uint32_t bitrateKbps) {
     }
 }
 
-void
-GstEncoderEngine::updateFrameRate(uint32_t fps)
-{
-    if(!m_encoderElement)
-    {
+/// Dynamically updates target output framerate without dropping the session.
+void GstEncoderEngine::updateFrameRate(uint32_t fps) {
+    std::lock_guard<std::mutex> lock{m_mutex};
+
+    if (fps == 0 || m_params.fps == fps) {
         return;
     }
 
-    m_fps = fps;
+    m_params.fps = fps;
+    m_hasEncodedFrame = false;
 
-    if(g_object_class_find_property(G_OBJECT_GET_CLASS(m_encoderElement),
-                                    "framerate"))
-    {
-        g_object_set(G_OBJECT(m_encoderElement), "framerate", fps, nullptr);
+    if (m_encoderElement && g_object_class_find_property(G_OBJECT_GET_CLASS(m_encoderElement), "key-int-max")) {
+        g_object_set(G_OBJECT(m_encoderElement), "key-int-max", fps, nullptr);
     }
 }
 
-void
-GstEncoderEngine::updateResolution(uint32_t width, uint32_t height)
-{
-    if(!m_encoderElement)
-    {
+/// Dynamically updates target output resolution via live pipeline scaling.
+void GstEncoderEngine::updateResolution(uint32_t width, uint32_t height) {
+    std::lock_guard<std::mutex> lock{m_mutex};
+
+    if (width == 0 || height == 0) {
         return;
     }
 
-    if(g_object_class_find_property(G_OBJECT_GET_CLASS(m_encoderElement),
-                                    "width") &&
-       g_object_class_find_property(G_OBJECT_GET_CLASS(m_encoderElement),
-                                    "height"))
-    {
-        g_object_set(G_OBJECT(m_encoderElement), "width", width, nullptr);
-        g_object_set(G_OBJECT(m_encoderElement), "height", height, nullptr);
+    if (m_params.outputWidth == width && m_params.outputHeight == height) {
+        return;
     }
+
+    m_params.outputWidth = width;
+    m_params.outputHeight = height;
+    buildPipeline();
 }
 
 /// Checks if pipeline is initialized and operational.
 auto GstEncoderEngine::isOperational() const noexcept -> bool {
+    std::lock_guard<std::mutex> lock{m_mutex};
     return m_operational;
 }
 
-/// Feeds raw RGB buffer into appsrc and retrieves encoded byte packet from appsink.
-auto
-GstEncoderEngine::encodeFrame(const uint8_t* rawData, size_t size,
-                              uint64_t ptsUs)
-  -> std::optional<std::pair<std::vector<uint8_t>, IsKeyFrame>>
-{
-    if (!m_operational || !rawData || size == 0) {
+/// Feeds raw RGB buffer into appsrc and pulls encoded packet from appsink.
+auto GstEncoderEngine::encodeFrame(const uint8_t* rawData, size_t size, uint64_t ptsUs)
+    -> std::optional<EncodedFrameResult> {
+    std::lock_guard<std::mutex> lock{m_mutex};
+
+    if (!m_operational || !rawData || size == 0 || !shouldEncodeFrame(ptsUs)) {
         return std::nullopt;
     }
 
-    GstBuffer* inBuffer = gst_buffer_new_allocate(nullptr, size, nullptr);
-    gst_buffer_fill(inBuffer, 0, rawData, size);
-    GST_BUFFER_PTS(inBuffer) = ptsUs * 1000;
-    GST_BUFFER_DTS(inBuffer) = ptsUs * 1000;
-    GST_BUFFER_DURATION(inBuffer) = gst_util_uint64_scale_int(1, GST_SECOND, m_fps > 0 ? m_fps : 30);
+    syncInputDimensions(size);
+    GstBuffer* inBuffer = createInputBuffer(rawData, size, ptsUs);
 
     if (gst_app_src_push_buffer(m_appSrc, inBuffer) != GST_FLOW_OK) {
         return std::nullopt;
     }
 
-    GstSample* sample = gst_app_sink_pull_sample(m_appSink);
+    return pullEncodedSample();
+}
+
+/// Checks whether a frame at ptsUs should be encoded under current output fps.
+auto GstEncoderEngine::shouldEncodeFrame(uint64_t ptsUs) -> bool {
+    const uint32_t targetFps = (m_params.fps > 0) ? m_params.fps : 30;
+    const uint64_t minIntervalUs = kFrameGateToleranceNum / targetFps;
+
+    if (m_hasEncodedFrame && ptsUs >= m_lastEncodedPtsUs && (ptsUs - m_lastEncodedPtsUs) < minIntervalUs) {
+        return false;
+    }
+
+    m_lastEncodedPtsUs = ptsUs;
+    m_hasEncodedFrame = true;
+    return true;
+}
+
+/// Updates input dimensions when incoming frame dimensions change.
+void GstEncoderEngine::syncInputDimensions(size_t frameSizeBytes) {
+    const size_t expected = static_cast<size_t>(m_params.inputWidth) * m_params.inputHeight * 3;
+
+    if (frameSizeBytes == expected) {
+        return;
+    }
+
+    if (frameSizeBytes == static_cast<size_t>(m_params.outputWidth) * m_params.outputHeight * 3) {
+        m_params.inputWidth = m_params.outputWidth;
+        m_params.inputHeight = m_params.outputHeight;
+        buildPipeline();
+    }
+}
+
+/// Wraps raw RGB pixels into a timestamped GStreamer buffer.
+auto GstEncoderEngine::createInputBuffer(const uint8_t* rawData, size_t size, uint64_t ptsUs) const -> GstBuffer* {
+    const uint32_t targetFps = (m_params.fps > 0) ? m_params.fps : 30;
+    GstBuffer* inBuffer = gst_buffer_new_allocate(nullptr, size, nullptr);
+    gst_buffer_fill(inBuffer, 0, rawData, size);
+    GST_BUFFER_PTS(inBuffer) = ptsUs * 1000;
+    GST_BUFFER_DTS(inBuffer) = ptsUs * 1000;
+    GST_BUFFER_DURATION(inBuffer) = gst_util_uint64_scale_int(1, GST_SECOND, static_cast<gint>(targetFps));
+    return inBuffer;
+}
+
+/// Pulls and maps one encoded sample from appsink with bounded timeout.
+auto GstEncoderEngine::pullEncodedSample() -> std::optional<EncodedFrameResult> {
+    GstSample* sample = gst_app_sink_try_pull_sample(m_appSink, kPullSampleTimeoutNs);
+
     if (!sample) {
         return std::nullopt;
     }
 
     GstBuffer* outBuffer = gst_sample_get_buffer(sample);
-    GstMapInfo map;
+    const bool isKeyFrame = !GST_BUFFER_FLAG_IS_SET(outBuffer, GST_BUFFER_FLAG_DELTA_UNIT);
+    GstMapInfo map{};
     gst_buffer_map(outBuffer, &map, GST_MAP_READ);
-
-    std::vector<uint8_t> result(map.data, map.data + map.size);
+    std::vector<uint8_t> bytes(map.data, map.data + map.size);
     gst_buffer_unmap(outBuffer, &map);
     gst_sample_unref(sample);
-
-    // is key frame?
-    IsKeyFrame isKeyFrame = false;
-    auto       flags      = GST_BUFFER_FLAGS(outBuffer);
-    if(flags & GST_BUFFER_FLAG_DELTA_UNIT)
-    {
-        isKeyFrame = false;
-    }
-    else
-    {
-        isKeyFrame = true;
-    }
-
-    return std::make_pair(result, isKeyFrame);
+    return EncodedFrameResult{std::move(bytes), isKeyFrame};
 }
 
-/// Builds GStreamer element chain.
-void GstEncoderEngine::buildPipeline(const char* enc, uint32_t w, uint32_t h, uint32_t fps, uint32_t bitrate) {
-    std::string pipeStr = "appsrc name=src is-live=true format=time caps=video/x-raw,format=RGB,width=";
-    pipeStr += std::to_string(w) + ",height=" + std::to_string(h) + ",framerate=" + std::to_string(fps) + "/1 ! ";
-    pipeStr += "videoconvert ! video/x-raw,format=I420 ! ";
+/// Constructs the GStreamer launch pipeline description string.
+auto GstEncoderEngine::createPipelineDescription() const -> std::string {
+    std::string desc = "appsrc name=src is-live=true format=time caps=video/x-raw,format=RGB,width=" +
+                       std::to_string(m_params.inputWidth) + ",height=" + std::to_string(m_params.inputHeight) +
+                       " ! videoconvert ! videoscale ! video/x-raw,format=I420,width=" +
+                       std::to_string(m_params.outputWidth) + ",height=" + std::to_string(m_params.outputHeight) +
+                       " ! ";
 
-    if (std::string(enc) == "x264enc") {
-        pipeStr += "x264enc name=enc tune=zerolatency speed-preset=ultrafast key-int-max=" + std::to_string(fps) +
-                   " bitrate=" + std::to_string(bitrate) + " ! ";
-        pipeStr += "video/x-h264,stream-format=byte-stream,profile=constrained-baseline ! ";
+    if (m_params.encoderPlugin == "x264enc") {
+        desc += "x264enc name=enc tune=zerolatency speed-preset=ultrafast key-int-max=" +
+                std::to_string(m_params.fps) + " bitrate=" + std::to_string(m_params.bitrateKbps) +
+                " ! video/x-h264,stream-format=byte-stream,profile=constrained-baseline ! ";
     } else {
-        pipeStr += "vp8enc name=enc deadline=1 keyframe-max-dist=" + std::to_string(fps) +
-                   " target-bitrate=" + std::to_string(bitrate * 1000) + " ! ";
+        desc += "vp8enc name=enc deadline=1 keyframe-max-dist=" + std::to_string(m_params.fps) +
+                " target-bitrate=" + std::to_string(m_params.bitrateKbps * 1000) + " ! ";
     }
 
-    pipeStr += "appsink name=sink emit-signals=false sync=false drop=false max-buffers=5";
+    return desc + "appsink name=sink emit-signals=false sync=false drop=false max-buffers=5";
+}
 
+/// Builds the GStreamer element chain from current parameters.
+void GstEncoderEngine::buildPipeline() {
+    tearDownPipeline();
     GError* error = nullptr;
-    m_pipeline = gst_parse_launch(pipeStr.c_str(), &error);
+    m_pipeline = gst_parse_launch(createPipelineDescription().c_str(), &error);
 
     if (error || !m_pipeline) {
-        if (error) g_error_free(error);
+        if (error) {
+            g_error_free(error);
+        }
+
         return;
     }
 
     m_appSrc = GST_APP_SRC(gst_bin_get_by_name(GST_BIN(m_pipeline), "src"));
     m_appSink = GST_APP_SINK(gst_bin_get_by_name(GST_BIN(m_pipeline), "sink"));
     m_encoderElement = gst_bin_get_by_name(GST_BIN(m_pipeline), "enc");
-
     gst_element_set_state(m_pipeline, GST_STATE_PLAYING);
-    m_operational = (m_appSrc && m_appSink && m_encoderElement);
+    m_operational = (m_appSrc != nullptr && m_appSink != nullptr && m_encoderElement != nullptr);
+}
+
+/// Releases all GStreamer element and pipeline references safely.
+void GstEncoderEngine::tearDownPipeline() {
+    m_operational = false;
+
+    if (m_pipeline) {
+        gst_element_set_state(m_pipeline, GST_STATE_NULL);
+    }
+
+    releaseGstRef(m_appSrc);
+    releaseGstRef(m_appSink);
+    releaseGstRef(m_encoderElement);
+    releaseGstRef(m_pipeline);
 }
 
 } // namespace core::video

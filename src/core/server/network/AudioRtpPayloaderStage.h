@@ -46,9 +46,13 @@ public:
     void setPayloadTypeOpus(uint8_t pt);
 
 private:
+    /// Applies continuous monotonic sequence numbers across codec switches.
+    void stampContinuousSequence(std::vector<RtpPacket>& packets) noexcept;
+
     AudioRtpConfig m_config{};
     std::unique_ptr<GstRtpPayloaderEngine> m_opusEngine{};
     std::unique_ptr<GstRtpPayloaderEngine> m_pcmuEngine{};
+    uint16_t m_nextSequenceNumber{1};
 };
 
 } // namespace core::network

@@ -2,11 +2,24 @@
 
 namespace core::audio {
 
+namespace {
+
+/// Builds GStreamer encoder parameters for PCMU from stage configuration.
+auto makePcmuParams(const AudioEncoderConfig& config) -> GstAudioEncoderParams {
+    return GstAudioEncoderParams{
+        .encoderPlugin = "mulawenc",
+        .sampleRate = config.sampleRate,
+        .channels = config.channelCount,
+        .bitrateKbps = 64,
+        .qualityProfile = config.qualityProfile
+    };
+}
+
+} // namespace
+
 /// Constructs PCMU encoder with configuration.
 PcmuEncoderStage::PcmuEncoderStage(AudioEncoderConfig config)
-    : m_config{config},
-      m_engine{std::make_unique<GstAudioEncoderEngine>(
-          "mulawenc", config.sampleRate, config.channelCount, config.bitrateKbps)} {
+    : m_config{config}, m_engine{std::make_unique<GstAudioEncoderEngine>(makePcmuParams(config))} {
 }
 
 /// Destructor.
@@ -37,6 +50,11 @@ auto PcmuEncoderStage::process(RawAudioFrame frame) -> std::optional<EncodedAudi
 /// Bitrate is standard 64 kbps for PCMU (no-op).
 void PcmuEncoderStage::setBitrate(uint32_t bitrateKbps) {
     m_config.bitrateKbps = bitrateKbps;
+}
+
+/// Quality profile is fixed for G.711 PCMU (no-op).
+void PcmuEncoderStage::setQualityProfile(AudioQualityProfile profile) {
+    m_config.qualityProfile = profile;
 }
 
 /// Returns PCMU codec identifier.
