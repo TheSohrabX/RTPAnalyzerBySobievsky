@@ -5,53 +5,112 @@
 
 namespace core::network {
 
-/// Constructs an RTP packet with explicit header parameters.
-RtpPacket::RtpPacket(uint8_t pt, uint16_t seq, uint32_t ts, uint32_t ssrc, bool m, std::vector<uint8_t> p)
-    : m_payloadType{pt}, m_sequenceNumber{seq}, m_timestamp{ts}, m_ssrc{ssrc}, m_marker{m}, m_payload{std::move(p)} {
+namespace {
+
+constexpr size_t kMinRtpHeaderSize = 12;
+constexpr uint8_t kRtpVersionTwo = 2;
+
+/// Reads big-endian 16-bit integer from buffer offset.
+auto readBe16(const uint8_t* data) noexcept -> uint16_t {
+    uint16_t val{0};
+    std::memcpy(&val, data, sizeof(uint16_t));
+    return ntohs(val);
 }
 
-/// Constructs an RTP packet directly parsed from raw network datagram wire bytes.
+/// Reads big-endian 32-bit integer from buffer offset.
+auto readBe32(const uint8_t* data) noexcept -> uint32_t {
+    uint32_t val{0};
+    std::memcpy(&val, data, sizeof(uint32_t));
+    return ntohl(val);
+}
+
+} // namespace
+
+/// Constructs an RTP packet from header descriptor and payload bytes.
+RtpPacket::RtpPacket(RtpHeader header, std::vector<uint8_t> payload)
+    : m_header{header}, m_payload{std::move(payload)}, m_valid{true} {
+}
+
+/// Calculates header byte offset past fixed header, CSRCs, and extensions.
+auto RtpPacket::computeHeaderSize(const std::vector<uint8_t>& bytes) -> size_t {
+    const uint8_t csrcCount = bytes[0] & 0x0F;
+    const bool hasExtension = (bytes[0] & 0x10) != 0;
+    size_t offset = kMinRtpHeaderSize + (static_cast<size_t>(csrcCount) * 4);
+
+    if (offset > bytes.size()) {
+        return 0;
+    }
+
+    if (hasExtension) {
+        if (offset + 4 > bytes.size()) {
+            return 0;
+        }
+
+        const uint16_t extWords = readBe16(&bytes[offset + 2]);
+        offset += 4 + (static_cast<size_t>(extWords) * 4);
+    }
+
+    return (offset <= bytes.size()) ? offset : 0;
+}
+
+/// Calculates payload end index after stripping RFC 3550 padding if present.
+auto RtpPacket::computePayloadEnd(const std::vector<uint8_t>& bytes, size_t headerSize) -> size_t {
+    const bool hasPadding = (bytes[0] & 0x20) != 0;
+
+    if (!hasPadding) {
+        return bytes.size();
+    }
+
+    const uint8_t padBytes = bytes.back();
+
+    if (padBytes == 0 || headerSize + padBytes > bytes.size()) {
+        return 0;
+    }
+
+    return bytes.size() - padBytes;
+}
+
+/// Constructs an RTP packet parsed from raw network datagram wire bytes.
 auto RtpPacket::fromRawBytes(const std::vector<uint8_t>& bytes) -> RtpPacket {
-    if (bytes.size() < 12) {
+    if (bytes.size() < kMinRtpHeaderSize || ((bytes[0] >> 6) & 0x03) != kRtpVersionTwo) {
         return RtpPacket{};
     }
 
-    const uint8_t pt = bytes[1] & 0x7F;
-    const bool marker = (bytes[1] & 0x80) != 0;
+    const size_t headerSize = computeHeaderSize(bytes);
+    const size_t payloadEnd = (headerSize > 0) ? computePayloadEnd(bytes, headerSize) : 0;
 
-    uint16_t seq = 0;
-    std::memcpy(&seq, &bytes[2], sizeof(uint16_t));
-    seq = ntohs(seq);
+    if (headerSize == 0 || payloadEnd <= headerSize) {
+        return RtpPacket{};
+    }
 
-    uint32_t ts = 0;
-    std::memcpy(&ts, &bytes[4], sizeof(uint32_t));
-    ts = ntohl(ts);
+    const RtpHeader header{
+        .payloadType = static_cast<uint8_t>(bytes[1] & 0x7F),
+        .sequenceNumber = readBe16(&bytes[2]),
+        .timestamp = readBe32(&bytes[4]),
+        .ssrc = readBe32(&bytes[8]),
+        .marker = (bytes[1] & 0x80) != 0
+    };
 
-    uint32_t ssrc = 0;
-    std::memcpy(&ssrc, &bytes[8], sizeof(uint32_t));
-    ssrc = ntohl(ssrc);
-
-    std::vector<uint8_t> payload(bytes.begin() + 12, bytes.end());
-    return RtpPacket{pt, seq, ts, ssrc, marker, std::move(payload)};
+    return RtpPacket{header, std::vector<uint8_t>(bytes.begin() + static_cast<ptrdiff_t>(headerSize),
+                                                  bytes.begin() + static_cast<ptrdiff_t>(payloadEnd))};
 }
 
 /// Serializes RTP packet into RFC 3550 wire format (12-byte header + payload).
 auto RtpPacket::serialize() const -> std::vector<uint8_t> {
-    std::vector<uint8_t> wire(12 + m_payload.size());
-
-    wire[0] = 0x80; // V=2, P=0, X=0, CC=0
-    wire[1] = (m_payloadType & 0x7F) | (m_marker ? 0x80 : 0x00);
-
-    const uint16_t netSeq = htons(m_sequenceNumber);
+    std::vector<uint8_t> wire(kMinRtpHeaderSize + m_payload.size());
+    wire[0] = 0x80;
+    wire[1] = static_cast<uint8_t>((m_header.payloadType & 0x7F) | (m_header.marker ? 0x80 : 0x00));
+    const uint16_t netSeq = htons(m_header.sequenceNumber);
+    const uint32_t netTs = htonl(m_header.timestamp);
+    const uint32_t netSsrc = htonl(m_header.ssrc);
     std::memcpy(&wire[2], &netSeq, sizeof(uint16_t));
-
-    const uint32_t netTs = htonl(m_timestamp);
     std::memcpy(&wire[4], &netTs, sizeof(uint32_t));
-
-    const uint32_t netSsrc = htonl(m_ssrc);
     std::memcpy(&wire[8], &netSsrc, sizeof(uint32_t));
 
-    std::memcpy(&wire[12], m_payload.data(), m_payload.size());
+    if (!m_payload.empty()) {
+        std::memcpy(&wire[kMinRtpHeaderSize], m_payload.data(), m_payload.size());
+    }
+
     return wire;
 }
 

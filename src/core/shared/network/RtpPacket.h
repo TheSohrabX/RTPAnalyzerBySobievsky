@@ -5,64 +5,85 @@
 
 namespace core::network {
 
+/// Header parameters for constructing an RFC 3550 RTP packet.
+struct RtpHeader {
+    uint8_t payloadType{96};
+    uint16_t sequenceNumber{0};
+    uint32_t timestamp{0};
+    uint32_t ssrc{0x12345678};
+    bool marker{false};
+};
+
 /// Standard RTP Packet representation with RFC 3550 header fields.
 class RtpPacket {
 public:
     /// Default constructor.
     RtpPacket() = default;
 
-    /// Constructs an RTP packet with explicit header parameters.
-    RtpPacket(uint8_t payloadType, uint16_t seqNum, uint32_t timestamp, uint32_t ssrc, bool marker,
-              std::vector<uint8_t> payload);
+    /// Constructs an RTP packet from header descriptor and payload bytes.
+    RtpPacket(RtpHeader header, std::vector<uint8_t> payload);
 
-    /// Constructs an RTP packet directly parsed from raw network datagram wire bytes.
-    static auto fromRawBytes(const std::vector<uint8_t>& bytes) -> RtpPacket;
+    /// Constructs an RTP packet parsed from raw network datagram wire bytes.
+    [[nodiscard]] static auto fromRawBytes(const std::vector<uint8_t>& bytes) -> RtpPacket;
 
     /// Serializes RTP packet into RFC 3550 wire format (12-byte header + payload).
     [[nodiscard]] auto serialize() const -> std::vector<uint8_t>;
 
-    /// RTP payload type (PT).
+    /// Updates sequence number in place for continuous SSRC sequencing.
+    void setSequenceNumber(uint16_t sequenceNumber) noexcept {
+        m_header.sequenceNumber = sequenceNumber;
+    }
+
+    /// Updates RTP payload type in place.
+    void setPayloadType(uint8_t payloadType) noexcept {
+        m_header.payloadType = payloadType;
+    }
+
+    /// Returns RTP payload type (PT).
     [[nodiscard]] auto payloadType() const noexcept -> uint8_t {
-        return m_payloadType;
+        return m_header.payloadType;
     }
 
-    /// Sequence number.
+    /// Returns 16-bit sequence number.
     [[nodiscard]] auto sequenceNumber() const noexcept -> uint16_t {
-        return m_sequenceNumber;
+        return m_header.sequenceNumber;
     }
 
-    /// RTP timestamp.
+    /// Returns 32-bit RTP timestamp.
     [[nodiscard]] auto timestamp() const noexcept -> uint32_t {
-        return m_timestamp;
+        return m_header.timestamp;
     }
 
-    /// Synchronization source identifier.
+    /// Returns synchronization source identifier.
     [[nodiscard]] auto ssrc() const noexcept -> uint32_t {
-        return m_ssrc;
+        return m_header.ssrc;
     }
 
-    /// Marker bit (e.g. end of video frame).
+    /// Returns marker bit (e.g. end of video frame).
     [[nodiscard]] auto marker() const noexcept -> bool {
-        return m_marker;
+        return m_header.marker;
     }
 
-    /// Raw payload data.
+    /// Returns raw payload data (excluding RTP header and padding).
     [[nodiscard]] auto payload() const noexcept -> const std::vector<uint8_t>& {
         return m_payload;
     }
 
-    /// True if packet contains valid data.
+    /// Returns true if packet carries a valid RFC 3550 v2 packet with payload.
     [[nodiscard]] auto isValid() const noexcept -> bool {
-        return !m_payload.empty();
+        return m_valid && !m_payload.empty();
     }
 
 private:
-    uint8_t m_payloadType{96};
-    uint16_t m_sequenceNumber{0};
-    uint32_t m_timestamp{0};
-    uint32_t m_ssrc{0x12345678};
-    bool m_marker{false};
+    /// Calculates header byte offset past fixed header, CSRCs, and extensions.
+    [[nodiscard]] static auto computeHeaderSize(const std::vector<uint8_t>& bytes) -> size_t;
+
+    /// Calculates payload end index after stripping RFC 3550 padding if present.
+    [[nodiscard]] static auto computePayloadEnd(const std::vector<uint8_t>& bytes, size_t headerSize) -> size_t;
+
+    RtpHeader m_header{};
     std::vector<uint8_t> m_payload{};
+    bool m_valid{false};
 };
 
 } // namespace core::network

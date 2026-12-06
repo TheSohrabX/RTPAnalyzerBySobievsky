@@ -4,6 +4,8 @@ add_library(core_shared_network STATIC
     RtpPacket.cpp
     RtcpPacket.h
     RtcpPacket.cpp
+    RtpStatsTracker.h
+    RtpStatsTracker.cpp
 )
 
 target_compile_features(core_shared_network PUBLIC cxx_std_20)
