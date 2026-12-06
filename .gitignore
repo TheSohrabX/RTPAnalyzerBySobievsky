@@ -67,3 +67,11 @@ build/
 
 vlc/ffplay.exe
 /vlc/ffplay.exe
+
+tools/__pycache__
+/tools/__pycache__
+# Python & generated test artifacts
+__pycache__/
+*.pyc
+experiments/
+tests/fixtures/benchmark/
