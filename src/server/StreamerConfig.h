@@ -60,6 +60,8 @@ struct StreamerTelemetry {
     double serverCpuPercent{0.0};
     double remoteLossPercent{0.0};
     double remoteJitterMs{0.0};
+    double audioRemoteLossPercent{0.0};
+    double audioRemoteJitterMs{0.0};
     double roundTripTimeMs{0.0};
 };
 

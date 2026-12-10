@@ -7,7 +7,8 @@ namespace core::video {
 namespace {
 
 constexpr GstClockTime kPullSampleTimeoutNs = 150 * GST_MSECOND;
-constexpr uint64_t kFrameGateToleranceNum = 850'000ULL;
+constexpr uint64_t kHighFpsMinIntervalUs = 20'000ULL;
+constexpr uint64_t kLowFpsToleranceNum = 750'000ULL;
 
 /// Safely unreferences and clears a GStreamer element pointer.
 template <typename T>
@@ -16,6 +17,20 @@ void releaseGstRef(T*& ptr) noexcept {
         gst_object_unref(ptr);
         ptr = nullptr;
     }
+}
+
+/// Builds the codec-specific GStreamer encoder segment with accurate rate control.
+auto buildEncoderSegment(const GstVideoEncoderParams& params, uint32_t fps) -> std::string {
+    if (params.encoderPlugin == "x264enc") {
+        return "x264enc name=enc tune=zerolatency speed-preset=ultrafast aud=true vbv-buf-capacity=300 "
+               "key-int-max=" + std::to_string(fps) + " bitrate=" + std::to_string(params.bitrateKbps) +
+               " ! video/x-h264,stream-format=byte-stream,profile=constrained-baseline ! ";
+    }
+
+    return "vp8enc name=enc deadline=1 cpu-used=10 threads=4 token-partitions=2 end-usage=cbr "
+           "buffer-initial-size=500 buffer-optimal-size=600 buffer-size=1000 undershoot=25 overshoot=25 "
+           "max-intra-bitrate=300 keyframe-max-dist=" + std::to_string(fps) +
+           " target-bitrate=" + std::to_string(params.bitrateKbps * 1000) + " ! ";
 }
 
 } // namespace
@@ -45,13 +60,13 @@ void GstEncoderEngine::updateBitrate(uint32_t bitrateKbps) {
     }
 
     if (g_object_class_find_property(G_OBJECT_GET_CLASS(m_encoderElement), "bitrate")) {
-        g_object_set(G_OBJECT(m_encoderElement), "bitrate", bitrateKbps, nullptr);
+        g_object_set(G_OBJECT(m_encoderElement), "bitrate", static_cast<guint>(bitrateKbps), nullptr);
     } else if (g_object_class_find_property(G_OBJECT_GET_CLASS(m_encoderElement), "target-bitrate")) {
-        g_object_set(G_OBJECT(m_encoderElement), "target-bitrate", bitrateKbps * 1000, nullptr);
+        g_object_set(G_OBJECT(m_encoderElement), "target-bitrate", static_cast<gint>(bitrateKbps * 1000), nullptr);
     }
 }
 
-/// Dynamically updates target output framerate without dropping the session.
+/// Dynamically updates target output framerate and caps without dropping session.
 void GstEncoderEngine::updateFrameRate(uint32_t fps) {
     std::lock_guard<std::mutex> lock{m_mutex};
 
@@ -61,10 +76,7 @@ void GstEncoderEngine::updateFrameRate(uint32_t fps) {
 
     m_params.fps = fps;
     m_hasEncodedFrame = false;
-
-    if (m_encoderElement && g_object_class_find_property(G_OBJECT_GET_CLASS(m_encoderElement), "key-int-max")) {
-        g_object_set(G_OBJECT(m_encoderElement), "key-int-max", fps, nullptr);
-    }
+    buildPipeline();
 }
 
 /// Dynamically updates target output resolution via live pipeline scaling.
@@ -112,7 +124,7 @@ auto GstEncoderEngine::encodeFrame(const uint8_t* rawData, size_t size, uint64_t
 /// Checks whether a frame at ptsUs should be encoded under current output fps.
 auto GstEncoderEngine::shouldEncodeFrame(uint64_t ptsUs) -> bool {
     const uint32_t targetFps = (m_params.fps > 0) ? m_params.fps : 30;
-    const uint64_t minIntervalUs = kFrameGateToleranceNum / targetFps;
+    const uint64_t minIntervalUs = (targetFps >= 30) ? kHighFpsMinIntervalUs : (kLowFpsToleranceNum / targetFps);
 
     if (m_hasEncodedFrame && ptsUs >= m_lastEncodedPtsUs && (ptsUs - m_lastEncodedPtsUs) < minIntervalUs) {
         return false;
@@ -169,22 +181,20 @@ auto GstEncoderEngine::pullEncodedSample() -> std::optional<EncodedFrameResult> 
 
 /// Constructs the GStreamer launch pipeline description string.
 auto GstEncoderEngine::createPipelineDescription() const -> std::string {
-    std::string desc = "appsrc name=src is-live=true format=time caps=video/x-raw,format=RGB,width=" +
+    const uint32_t fps = (m_params.fps > 0) ? m_params.fps : 30;
+    const std::string capsTail = ",framerate=" + std::to_string(fps) + "/1,pixel-aspect-ratio=1/1";
+    const bool needsScale = (m_params.inputWidth != m_params.outputWidth) ||
+                            (m_params.inputHeight != m_params.outputHeight);
+
+    const std::string scaleStage = needsScale ? " ! videoscale n-threads=4 add-borders=true" : "";
+
+    std::string desc = "appsrc name=src is-live=true block=false format=time caps=video/x-raw,format=RGB,width=" +
                        std::to_string(m_params.inputWidth) + ",height=" + std::to_string(m_params.inputHeight) +
-                       " ! videoconvert ! videoscale ! video/x-raw,format=I420,width=" +
+                       capsTail + " ! videoconvert n-threads=4" + scaleStage + " ! video/x-raw,format=I420,width=" +
                        std::to_string(m_params.outputWidth) + ",height=" + std::to_string(m_params.outputHeight) +
-                       " ! ";
+                       capsTail + " ! " + buildEncoderSegment(m_params, fps);
 
-    if (m_params.encoderPlugin == "x264enc") {
-        desc += "x264enc name=enc tune=zerolatency speed-preset=ultrafast key-int-max=" +
-                std::to_string(m_params.fps) + " bitrate=" + std::to_string(m_params.bitrateKbps) +
-                " ! video/x-h264,stream-format=byte-stream,profile=constrained-baseline ! ";
-    } else {
-        desc += "vp8enc name=enc deadline=1 keyframe-max-dist=" + std::to_string(m_params.fps) +
-                " target-bitrate=" + std::to_string(m_params.bitrateKbps * 1000) + " ! ";
-    }
-
-    return desc + "appsink name=sink emit-signals=false sync=false drop=false max-buffers=5";
+    return desc + "appsink name=sink emit-signals=false sync=false drop=true max-buffers=1";
 }
 
 /// Builds the GStreamer element chain from current parameters.

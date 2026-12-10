@@ -58,6 +58,16 @@ ApplicationWindow {
                 anchors.rightMargin: 16
                 spacing: 10
 
+                Image {
+                    source: "qrc:/app/server/assets/server_icon.png"
+                    Layout.preferredWidth: 34
+                    Layout.preferredHeight: 34
+                    sourceSize: Qt.size(68, 68)
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    mipmap: true
+                }
+
                 StudioStatusPill {
                     text: serverCtrl.isStreaming ? qsTr("ON AIR") : qsTr("STANDBY")
                     dotColor: serverCtrl.isStreaming ? StudioTheme.success : StudioTheme.textMuted
@@ -113,6 +123,7 @@ ApplicationWindow {
                     text: serverCtrl.isStreaming ? qsTr("■ Stop Streaming") : qsTr("▶ Start Streaming")
                     variant: serverCtrl.isStreaming ? "danger" : "primary"
                     accentColor: StudioTheme.accentVideo
+                    enabled: !serverCtrl.isBusy
                     onClicked: {
                         if (serverCtrl.isStreaming) serverCtrl.stopStreaming()
                         else serverCtrl.startStreaming()
@@ -302,5 +313,12 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    StudioLoadingOverlay {
+        active: serverCtrl.isBusy
+        title: serverCtrl.isStreaming ? qsTr("Stopping Broadcast Server") : qsTr("Starting Broadcast Server")
+        message: serverCtrl.busyMessage
+        accentColor: StudioTheme.accentVideo
     }
 }

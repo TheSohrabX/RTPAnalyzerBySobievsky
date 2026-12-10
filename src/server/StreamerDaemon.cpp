@@ -4,6 +4,8 @@
 #include <iomanip>
 #include <sstream>
 
+#include <QHostAddress>
+
 namespace app::server {
 
 namespace {
@@ -15,13 +17,35 @@ constexpr const char* kServerCsvHeader =
     "audio_codec,target_a_kbps,actual_a_kbps,audio_pps,total_kbps,server_cpu_pct,"
     "remote_loss_pct,remote_jitter_ms,rtt_ms";
 
-/// Computes capture dimensions supporting dynamic upscaling up to 720p cleanly.
-auto resolveCaptureDimensions(int targetW, int targetH) noexcept -> std::pair<int, int> {
+/// Computes capture dimensions balancing low CPU cost with crisp live resolution switching.
+auto resolveCaptureDimensions(VideoSourceType source, int targetW, int targetH) noexcept -> std::pair<int, int> {
+    if (source == VideoSourceType::Webcam) {
+        return {targetW, targetH};
+    }
+
     if (targetW >= 640 && targetH >= 480) {
         return {std::max(targetW, 1280), std::max(targetH, 720)};
     }
 
     return {targetW, targetH};
+}
+
+/// Normalizes destination host and verifies it is a routable unicast/multicast IP.
+auto normalizeDestinationHost(const QString& rawHost) -> QString {
+    const QString trimmed = rawHost.trimmed();
+
+    if (trimmed.compare(QStringLiteral("localhost"), Qt::CaseInsensitive) == 0) {
+        return QStringLiteral("127.0.0.1");
+    }
+
+    QHostAddress parsed{};
+
+    if (!parsed.setAddress(trimmed) || parsed.isNull() || parsed == QHostAddress::AnyIPv4 ||
+        parsed == QHostAddress::Any || parsed == QHostAddress::AnyIPv6) {
+        return {};
+    }
+
+    return parsed.toString();
 }
 
 } // namespace
@@ -62,24 +86,36 @@ auto StreamerDaemon::start(const StreamerConfig& config) -> bool {
     }
 
     m_config = config;
+    const QString resolvedHost = normalizeDestinationHost(m_config.destinationHost);
+
+    if (resolvedHost.isEmpty()) {
+        emit errorOccurred(QStringLiteral(
+                               "Invalid Destination Receiver IP '%1'. Enter the Client's IP (e.g. 192.168.x.x or "
+                               "127.0.0.1), not 0.0.0.0.")
+                               .arg(m_config.destinationHost));
+
+        return false;
+    }
+
+    m_config.destinationHost = resolvedHost;
     resetCounters();
 
     if (!startVideoPipeline()) {
-        emit errorOccurred(
-            m_config.videoSource == VideoSourceType::File
-                ? QStringLiteral("Video file could not be opened. Select a valid .mp4/.mkv file or click 'Load Sample'.")
-                : QStringLiteral("Webcam device could not be opened."));
+        const QString msg = (m_config.videoSource == VideoSourceType::File)
+                                ? QStringLiteral("Video file could not be opened. Select a valid .mp4/.mkv file.")
+                                : QStringLiteral("Webcam device could not be opened.");
 
+        emit errorOccurred(msg);
         stop();
         return false;
     }
 
     if (!startAudioPipeline()) {
-        emit errorOccurred(
-            m_config.audioSource == AudioSourceType::File
-                ? QStringLiteral("Audio file could not be opened. Select a valid .wav/.mp3 file or click 'Load Sample'.")
-                : QStringLiteral("Microphone device could not be opened."));
+        const QString msg = (m_config.audioSource == AudioSourceType::File)
+                                ? QStringLiteral("Audio file could not be opened. Select a valid .wav/.mp3 file.")
+                                : QStringLiteral("Microphone device could not be opened.");
 
+        emit errorOccurred(msg);
         stop();
         return false;
     }
@@ -124,6 +160,7 @@ void StreamerDaemon::resetCounters() {
     m_lastAudioBytes = 0;
     m_telemetryTick = 0;
     m_lastFeedback = {};
+    m_lastAudioFeedback = {};
     m_cpuMonitor.reset();
 }
 
@@ -146,7 +183,7 @@ auto StreamerDaemon::openVideoDevice(int captureWidth, int captureHeight) -> boo
 
 /// Starts video streaming pipeline and RTCP sender session.
 auto StreamerDaemon::startVideoPipeline() -> bool {
-    const auto [capW, capH] = resolveCaptureDimensions(m_config.videoWidth, m_config.videoHeight);
+    const auto [capW, capH] = resolveCaptureDimensions(m_config.videoSource, m_config.videoWidth, m_config.videoHeight);
 
     if (!openVideoDevice(capW, capH)) {
         return false;
@@ -167,12 +204,12 @@ auto StreamerDaemon::startVideoPipeline() -> bool {
         .bitrateKbps = m_config.videoBitrateKbps
     };
 
+    m_videoCaptureStage = std::make_shared<core::video::VideoFrameCaptureStage>(capCfg);
     m_videoEncoder = std::make_shared<core::video::DynamicVideoEncoderStage>(encCfg);
     const core::network::VideoRtpConfig rtpCfg{96, 97, kVideoSsrc};
     const core::network::UdpTransportConfig udpCfg{m_config.destinationHost.toStdString(), m_config.videoPort};
 
-    m_videoPipeline = core::pipeline::makePipeline<QIODevice*, core::video::RawVideoFrame>(
-                          core::video::VideoFrameCaptureStage{capCfg})
+    m_videoPipeline = core::pipeline::makePipeline<QIODevice*, core::video::RawVideoFrame>(m_videoCaptureStage)
                           .then<core::video::EncodedVideoPacket>(m_videoEncoder)
                           .then<std::vector<core::network::RtpPacket>>(core::network::VideoRtpPayloaderStage{rtpCfg})
                           .then<core::network::UdpSendSummary>(core::network::UdpSenderStage{udpCfg});
@@ -186,7 +223,11 @@ auto StreamerDaemon::startVideoPipeline() -> bool {
             &StreamerDaemon::onRtcpFeedback);
 
     m_videoRtcp->start();
-    connect(m_videoDevice.get(), &QIODevice::readyRead, this, &StreamerDaemon::processVideoFrame);
+    m_videoFramePending.store(false);
+
+    connect(m_videoDevice.get(), &QIODevice::readyRead, this, &StreamerDaemon::scheduleVideoFrame,
+            Qt::DirectConnection);
+
     return true;
 }
 
@@ -230,6 +271,10 @@ auto StreamerDaemon::startAudioPipeline() -> bool {
                                                   clk};
 
     m_audioRtcp = std::make_unique<core::network::RtcpSenderSession>(rtcpCfg);
+
+    connect(m_audioRtcp.get(), &core::network::RtcpSenderSession::feedbackReceived, this,
+            &StreamerDaemon::onAudioRtcpFeedback);
+
     m_audioRtcp->start();
     connect(m_audioDevice.get(), &QIODevice::readyRead, this, &StreamerDaemon::processAudioFrame);
     return true;
@@ -259,9 +304,14 @@ void StreamerDaemon::onAudioPacketsSent(const core::network::UdpSendSummary& sum
     }
 }
 
-/// Handles incoming RTCP Receiver Report feedback from client.
+/// Handles incoming video RTCP Receiver Report feedback from client.
 void StreamerDaemon::onRtcpFeedback(const core::network::RtcpFeedbackMetrics& feedback) {
     m_lastFeedback = feedback;
+}
+
+/// Handles incoming audio RTCP Receiver Report feedback from client.
+void StreamerDaemon::onAudioRtcpFeedback(const core::network::RtcpFeedbackMetrics& feedback) {
+    m_lastAudioFeedback = feedback;
 }
 
 /// Releases video resources.
@@ -272,10 +322,13 @@ void StreamerDaemon::stopVideoPipeline() {
     }
 
     if (m_videoDevice) {
+        m_videoDevice->disconnect(this);
         m_videoDevice->close();
         m_videoDevice.reset();
     }
 
+    m_videoFramePending.store(false);
+    m_videoCaptureStage.reset();
     m_videoEncoder.reset();
 }
 
@@ -287,6 +340,7 @@ void StreamerDaemon::stopAudioPipeline() {
     }
 
     if (m_audioDevice) {
+        m_audioDevice->disconnect(this);
         m_audioDevice->close();
         m_audioDevice.reset();
     }
@@ -294,8 +348,17 @@ void StreamerDaemon::stopAudioPipeline() {
     m_audioEncoder.reset();
 }
 
+/// Schedules a coalesced video encode step so audio and control events never starve.
+void StreamerDaemon::scheduleVideoFrame() {
+    if (!m_videoFramePending.exchange(true)) {
+        QMetaObject::invokeMethod(this, &StreamerDaemon::processVideoFrame, Qt::QueuedConnection);
+    }
+}
+
 /// Processing iteration on incoming video frames.
 void StreamerDaemon::processVideoFrame() {
+    m_videoFramePending.store(false);
+
     if (m_videoDevice && m_videoDevice->isOpen()) {
         m_videoPipeline.process(m_videoDevice.get());
     }
@@ -332,6 +395,12 @@ void StreamerDaemon::setVideoCodec(core::video::VideoCodecType codec) {
 void StreamerDaemon::setVideoResolution(uint32_t width, uint32_t height) {
     m_config.videoWidth = static_cast<int>(width);
     m_config.videoHeight = static_cast<int>(height);
+
+    if (m_config.videoSource == VideoSourceType::Webcam && m_videoDevice && m_videoCaptureStage) {
+        auto* cam = static_cast<core::video::CameraIODevice*>(m_videoDevice.get());
+        cam->setResolution(static_cast<int>(width), static_cast<int>(height));
+        m_videoCaptureStage->updateFormat({width, height, 30, core::video::PixelFormat::Rgb24});
+    }
 
     if (m_videoEncoder) {
         m_videoEncoder->setResolution(width, height);
@@ -414,6 +483,8 @@ void StreamerDaemon::onTelemetryTimer() {
         .serverCpuPercent = m_cpuMonitor.sampleCpuPercent(),
         .remoteLossPercent = m_lastFeedback.fractionLostPercent,
         .remoteJitterMs = m_lastFeedback.interarrivalJitterMs,
+        .audioRemoteLossPercent = m_lastAudioFeedback.fractionLostPercent,
+        .audioRemoteJitterMs = m_lastAudioFeedback.interarrivalJitterMs,
         .roundTripTimeMs = m_lastFeedback.roundTripTimeMs
     };
 

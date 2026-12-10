@@ -15,6 +15,8 @@ class StreamingServerController : public QObject {
 
     // clang-format off
     Q_PROPERTY(bool isStreaming READ isStreaming NOTIFY streamingStateChanged)
+    Q_PROPERTY(bool isBusy READ isBusy NOTIFY busyStateChanged)
+    Q_PROPERTY(QString busyMessage READ busyMessage NOTIFY busyStateChanged)
     Q_PROPERTY(bool isCsvRecording READ isCsvRecording NOTIFY csvRecordingStateChanged)
     Q_PROPERTY(QString destinationHost READ destinationHost WRITE setDestinationHost NOTIFY destinationHostChanged)
     Q_PROPERTY(int videoPort READ videoPort WRITE setVideoPort NOTIFY videoPortChanged)
@@ -44,6 +46,8 @@ class StreamingServerController : public QObject {
     Q_PROPERTY(double serverCpuPercent READ serverCpuPercent NOTIFY telemetryUpdated)
     Q_PROPERTY(double remoteLossPercent READ remoteLossPercent NOTIFY telemetryUpdated)
     Q_PROPERTY(double remoteJitterMs READ remoteJitterMs NOTIFY telemetryUpdated)
+    Q_PROPERTY(double audioRemoteLossPercent READ audioRemoteLossPercent NOTIFY telemetryUpdated)
+    Q_PROPERTY(double audioRemoteJitterMs READ audioRemoteJitterMs NOTIFY telemetryUpdated)
     Q_PROPERTY(double roundTripTimeMs READ roundTripTimeMs NOTIFY telemetryUpdated)
     // clang-format on
 
@@ -56,6 +60,12 @@ public:
 
     /// Checks if currently streaming.
     [[nodiscard]] auto isStreaming() const noexcept -> bool;
+
+    /// Checks if server is starting or stopping pipelines asynchronously.
+    [[nodiscard]] auto isBusy() const noexcept -> bool;
+
+    /// Returns status label displayed on the global loading overlay.
+    [[nodiscard]] auto busyMessage() const noexcept -> QString;
 
     /// Checks if CSV telemetry logging is active.
     [[nodiscard]] auto isCsvRecording() const noexcept -> bool;
@@ -189,8 +199,14 @@ public:
     /// Gets remote packet loss percentage reported via RTCP RR.
     [[nodiscard]] auto remoteLossPercent() const noexcept -> double;
 
-    /// Gets remote interarrival jitter in ms reported via RTCP RR.
+    /// Gets remote interarrival jitter in ms reported via video RTCP RR.
     [[nodiscard]] auto remoteJitterMs() const noexcept -> double;
+
+    /// Gets remote packet loss percentage reported via audio RTCP RR.
+    [[nodiscard]] auto audioRemoteLossPercent() const noexcept -> double;
+
+    /// Gets remote interarrival jitter in ms reported via audio RTCP RR.
+    [[nodiscard]] auto audioRemoteJitterMs() const noexcept -> double;
 
     /// Gets round-trip time in ms computed from RTCP SR/RR.
     [[nodiscard]] auto roundTripTimeMs() const noexcept -> double;
@@ -217,8 +233,12 @@ public slots:
 signals:
     /// Emitted when validation or streaming error changes.
     void lastErrorChanged();
+
     /// Emitted when streaming state changes.
     void streamingStateChanged();
+
+    /// Emitted when async startup or shutdown busy state changes.
+    void busyStateChanged();
 
     /// Emitted when CSV recording state changes.
     void csvRecordingStateChanged();

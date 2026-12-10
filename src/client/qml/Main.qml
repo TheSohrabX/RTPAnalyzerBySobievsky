@@ -44,6 +44,16 @@ ApplicationWindow {
                 anchors.rightMargin: 14
                 spacing: 8
 
+                Image {
+                    source: "qrc:/app/client/assets/client_icon.png"
+                    Layout.preferredWidth: 34
+                    Layout.preferredHeight: 34
+                    sourceSize: Qt.size(68, 68)
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    mipmap: true
+                }
+
                 StudioStatusPill {
                     text: clientCtrl.isListening
                           ? (clientCtrl.totalVideoPackets > 0 ? qsTr("LIVE") : qsTr("LISTENING"))
@@ -73,7 +83,8 @@ ApplicationWindow {
                         Layout.fillWidth: true
                     }
                     Text {
-                        text: qsTr("V:%1/%2 • A:%3/%4")
+                        text: qsTr("Server %1  •  V:%2/%3  •  A:%4/%5")
+                              .arg(clientCtrl.serverHost.length === 0 || clientCtrl.serverHost === "0.0.0.0" ? qsTr("Any") : clientCtrl.serverHost)
                               .arg(clientCtrl.videoPort).arg(clientCtrl.videoPort + 1)
                               .arg(clientCtrl.audioPort).arg(clientCtrl.audioPort + 1)
                         color: StudioTheme.textMuted
@@ -84,31 +95,9 @@ ApplicationWindow {
                     }
                 }
 
-                Text { text: qsTr("V"); color: StudioTheme.textSecondary; font.pixelSize: 11 }
-                StudioTextField {
-                    Layout.preferredWidth: 58
-                    text: clientCtrl.videoPort.toString()
-                    enabled: !clientCtrl.isListening
-                    onTextEdited: {
-                        const p = parseInt(text)
-                        if (!isNaN(p) && p > 0) clientCtrl.videoPort = p
-                    }
-                }
-
-                Text { text: qsTr("A"); color: StudioTheme.textSecondary; font.pixelSize: 11 }
-                StudioTextField {
-                    Layout.preferredWidth: 58
-                    text: clientCtrl.audioPort.toString()
-                    enabled: !clientCtrl.isListening
-                    onTextEdited: {
-                        const p = parseInt(text)
-                        if (!isNaN(p) && p > 0) clientCtrl.audioPort = p
-                    }
-                }
-
                 StudioTextField {
                     id: csvTagField
-                    Layout.preferredWidth: 130
+                    Layout.preferredWidth: 140
                     placeholderText: qsTr("CSV tag (S3_J30)")
                     enabled: !clientCtrl.isCsvRecording
                 }
@@ -127,9 +116,134 @@ ApplicationWindow {
                     text: clientCtrl.isListening ? qsTr("■ Stop") : qsTr("▶ Listen")
                     variant: clientCtrl.isListening ? "danger" : "primary"
                     accentColor: StudioTheme.accentVideo
+                    enabled: !clientCtrl.isBusy
                     onClicked: {
                         if (clientCtrl.isListening) clientCtrl.stopListening()
                         else clientCtrl.startListening()
+                    }
+                }
+            }
+        }
+
+        // Validation / Socket Error Banner
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: clientCtrl.lastError.length > 0 ? 38 : 0
+            visible: clientCtrl.lastError.length > 0
+            color: StudioTheme.dangerSoft
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                spacing: 10
+
+                Text {
+                    text: qsTr("⚠  %1").arg(clientCtrl.lastError)
+                    color: StudioTheme.danger
+                    font.pixelSize: StudioTheme.fontBody
+                    font.weight: Font.Medium
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                }
+
+                StudioButton {
+                    text: qsTr("Dismiss")
+                    variant: "ghost"
+                    onClicked: clientCtrl.clearError()
+                }
+            }
+        }
+
+        // Compact Multi-Device Network Source Bar
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 42
+            color: StudioTheme.surface
+
+            Rectangle {
+                height: 1
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                color: StudioTheme.border
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                spacing: 8
+
+                Text {
+                    text: qsTr("Server IP")
+                    color: StudioTheme.textSecondary
+                    font.pixelSize: 11
+                }
+
+                StudioTextField {
+                    Layout.preferredWidth: 165
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 220
+                    text: clientCtrl.serverHost
+                    placeholderText: qsTr("e.g. 192.168.1.10 or 0.0.0.0")
+                    enabled: !clientCtrl.isListening && !clientCtrl.isBusy
+                    onTextEdited: clientCtrl.serverHost = text
+                }
+
+                StudioButton {
+                    text: qsTr("Local")
+                    variant: "chip"
+                    active: clientCtrl.serverHost === "127.0.0.1"
+                    enabled: !clientCtrl.isListening && !clientCtrl.isBusy
+                    onClicked: clientCtrl.serverHost = "127.0.0.1"
+                }
+
+                StudioButton {
+                    text: qsTr("Any")
+                    variant: "chip"
+                    active: clientCtrl.serverHost === "0.0.0.0" || clientCtrl.serverHost.length === 0
+                    enabled: !clientCtrl.isListening && !clientCtrl.isBusy
+                    onClicked: clientCtrl.serverHost = "0.0.0.0"
+                }
+
+                Rectangle {
+                    Layout.preferredWidth: 1
+                    Layout.fillHeight: true
+                    Layout.topMargin: 8
+                    Layout.bottomMargin: 8
+                    color: StudioTheme.border
+                }
+
+                Text {
+                    text: qsTr("Video RTP (RTCP %1)").arg(clientCtrl.videoPort + 1)
+                    color: StudioTheme.textSecondary
+                    font.pixelSize: 11
+                }
+
+                StudioTextField {
+                    Layout.preferredWidth: 68
+                    text: clientCtrl.videoPort.toString()
+                    enabled: !clientCtrl.isListening && !clientCtrl.isBusy
+                    onTextEdited: {
+                        const p = parseInt(text)
+                        if (!isNaN(p) && p > 0) clientCtrl.videoPort = p
+                    }
+                }
+
+                Text {
+                    text: qsTr("Audio RTP (RTCP %1)").arg(clientCtrl.audioPort + 1)
+                    color: StudioTheme.textSecondary
+                    font.pixelSize: 11
+                }
+
+                StudioTextField {
+                    Layout.preferredWidth: 68
+                    text: clientCtrl.audioPort.toString()
+                    enabled: !clientCtrl.isListening && !clientCtrl.isBusy
+                    onTextEdited: {
+                        const p = parseInt(text)
+                        if (!isNaN(p) && p > 0) clientCtrl.audioPort = p
                     }
                 }
             }
@@ -187,7 +301,9 @@ ApplicationWindow {
                     Text {
                         Layout.alignment: Qt.AlignHCenter
                         text: clientCtrl.isListening
-                              ? qsTr("Listening for RTP video on UDP %1...").arg(clientCtrl.videoPort)
+                              ? qsTr("Listening for %1 on UDP %2...")
+                                .arg(clientCtrl.serverHost.length === 0 || clientCtrl.serverHost === "0.0.0.0" ? qsTr("any server") : clientCtrl.serverHost)
+                                .arg(clientCtrl.videoPort)
                               : qsTr("Stream Monitor Idle")
                         color: StudioTheme.textPrimary
                         font.pixelSize: 14
@@ -224,12 +340,13 @@ ApplicationWindow {
                         Rectangle { Layout.preferredWidth: 7; Layout.preferredHeight: 7; radius: 4; color: StudioTheme.success }
 
                         Text {
-                            text: qsTr("%1 (PT %2)  •  %3x%4  •  %5 FPS")
+                            text: qsTr("%1 (PT %2)  •  %3x%4  •  %5 FPS  •  %6 kbps")
                                   .arg(clientCtrl.activeVideoCodec)
                                   .arg(clientCtrl.activeVideoPt)
                                   .arg(clientCtrl.videoWidth)
                                   .arg(clientCtrl.videoHeight)
                                   .arg(clientCtrl.renderedVideoFps.toFixed(1))
+                                  .arg(clientCtrl.videoBitrateKbps.toFixed(0))
                             color: StudioTheme.textPrimary
                             font.family: StudioTheme.monoFont
                             font.pixelSize: 11
@@ -286,7 +403,8 @@ ApplicationWindow {
                     }
 
                     Text {
-                        text: qsTr("Jitter %1 ms  •  Loss %2%")
+                        text: qsTr("%1 kbps  •  Jitter %2 ms  •  Loss %3%")
+                              .arg(clientCtrl.audioBitrateKbps.toFixed(1))
                               .arg(clientCtrl.audioJitterMs.toFixed(2))
                               .arg(clientCtrl.audioPacketLossPercent.toFixed(2))
                         color: StudioTheme.textSecondary
@@ -337,27 +455,30 @@ ApplicationWindow {
                 }
             }
 
-            // 3. Exact 50% / 50% Row: Jitter Buffer Control | ACN1 Section 5 KPI Grid
-            RowLayout {
+            // 3. Exact 48% / 52% Row: Jitter Buffer Control | ACN1 Section 5 KPI Grid
+            Item {
                 id: midRow
                 Layout.fillWidth: true
-                spacing: 10
+                implicitHeight: Math.max(jitterPanel.implicitHeight, metricsCard.implicitHeight)
 
                 JitterBufferPanel {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.minimumWidth: 0
-                    Layout.preferredWidth: Math.floor(midRow.width * 0.48)
+                    id: jitterPanel
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: Math.floor((parent.width - 10) * 0.48)
                     controller: clientCtrl
                 }
 
                 StudioCard {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.minimumWidth: 0
-                    Layout.preferredWidth: Math.floor(midRow.width * 0.52)
+                    id: metricsCard
+                    anchors.left: jitterPanel.right
+                    anchors.leftMargin: 10
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
                     title: qsTr("Performance Metrics")
-                    subtitle: qsTr("ACN1 Section 5 KPIs")
+                    subtitle: qsTr("Total Throughput: %1 kbps").arg(clientCtrl.totalThroughputKbps.toFixed(1))
                     accentColor: StudioTheme.warning
 
                     GridLayout {
@@ -400,8 +521,10 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             implicitHeight: 44
-                            label: qsTr("Total Throughput")
-                            value: clientCtrl.totalThroughputKbps.toFixed(1)
+                            label: qsTr("Bitrate (V / A)")
+                            value: qsTr("%1 / %2")
+                                   .arg(clientCtrl.videoBitrateKbps.toFixed(0))
+                                   .arg(clientCtrl.audioBitrateKbps.toFixed(1))
                             unit: "kbps"
                             accentColor: StudioTheme.success
                         }
@@ -449,26 +572,27 @@ ApplicationWindow {
             }
 
             // 4. Exact 62% / 38% Row: Live Telemetry Graphs | Protocol & Codec Transition Log
-            RowLayout {
+            Item {
                 id: bottomRow
                 Layout.fillWidth: true
                 Layout.preferredHeight: 235
                 Layout.minimumHeight: 215
-                spacing: 10
 
                 TelemetryChartsPanel {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.minimumWidth: 0
-                    Layout.preferredWidth: Math.floor(bottomRow.width * 0.62)
+                    id: chartsPanel
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: Math.floor((parent.width - 10) * 0.62)
                     controller: clientCtrl
                 }
 
                 StudioCard {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.minimumWidth: 0
-                    Layout.preferredWidth: Math.floor(bottomRow.width * 0.38)
+                    anchors.left: chartsPanel.right
+                    anchors.leftMargin: 10
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
                     expandBody: true
                     title: qsTr("Event Log")
                     subtitle: qsTr("Codec / PT / RTCP")
@@ -550,5 +674,12 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    StudioLoadingOverlay {
+        active: clientCtrl.isBusy
+        title: clientCtrl.isListening ? qsTr("Stopping RTP Receiver") : qsTr("Starting RTP Receiver")
+        message: clientCtrl.busyMessage
+        accentColor: StudioTheme.accentAudio
     }
 }

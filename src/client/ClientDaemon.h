@@ -81,6 +81,9 @@ signals:
     /// Emitted on codec switches, resolution changes, and RTCP milestones.
     void eventLogged(const QString& entry);
 
+    /// Emitted when startup validation or UDP socket binding fails.
+    void errorOccurred(const QString& message);
+
 private slots:
     /// Processes an incoming video RTP packet into stats tracker and jitter buffer.
     void onVideoRtpReceived(const core::network::RtpPacket& packet, size_t wireBytes, uint64_t arrivalUs);

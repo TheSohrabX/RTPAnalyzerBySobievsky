@@ -11,11 +11,28 @@ auto compactNtp32(uint32_t ntpMsw, uint32_t ntpLsw) noexcept -> uint32_t {
     return ((ntpMsw & 0xFFFFU) << 16) | ((ntpLsw >> 16) & 0xFFFFU);
 }
 
+/// Parses optional server IP filter string (empty, "*", or "0.0.0.0" accepts any host).
+auto parseAllowedRtcpSender(const QString& rawHost) -> QHostAddress {
+    const QString trimmed = rawHost.trimmed();
+
+    if (trimmed.isEmpty() || trimmed == QStringLiteral("*") || trimmed == QStringLiteral("0.0.0.0")) {
+        return {};
+    }
+
+    if (trimmed.compare(QStringLiteral("localhost"), Qt::CaseInsensitive) == 0) {
+        return QHostAddress::LocalHost;
+    }
+
+    return QHostAddress{trimmed};
+}
+
 } // namespace
 
 /// Constructs client RTCP receiver session.
 RtcpReceiverSession::RtcpReceiverSession(RtcpReceiverConfig config, QObject* parent)
-    : QObject{parent}, m_config{config} {
+    : QObject{parent},
+      m_config{std::move(config)},
+      m_allowedSender{parseAllowedRtcpSender(m_config.allowedSenderHost)} {
 }
 
 /// Destructor stops listening.
@@ -137,6 +154,10 @@ void RtcpReceiverSession::onReadyRead() {
         quint16 senderPort{0};
         m_socket->readDatagram(datagram.data(), datagram.size(), &senderAddr, &senderPort);
 
+        if (!matchesAllowedSender(senderAddr)) {
+            continue;
+        }
+
         const auto srOpt = RtcpPacket::deserializeSenderReport(
             reinterpret_cast<const uint8_t*>(datagram.constData()), static_cast<std::size_t>(datagram.size()));
 
@@ -153,6 +174,15 @@ void RtcpReceiverSession::onReadyRead() {
             emit senderReportReceived(*srOpt);
         }
     }
+}
+
+/// Checks whether incoming RTCP sender matches optional server IP filter.
+auto RtcpReceiverSession::matchesAllowedSender(const QHostAddress& sender) const noexcept -> bool {
+    if (m_allowedSender.isNull()) {
+        return true;
+    }
+
+    return sender.isEqual(m_allowedSender, QHostAddress::ConvertV4MappedToIPv4);
 }
 
 /// Converts 64-bit NTP timestamp to Unix epoch microseconds.

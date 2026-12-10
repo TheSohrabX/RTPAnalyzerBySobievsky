@@ -27,8 +27,20 @@ add_subdirectory(gui)
 add_subdirectory(qml)
 
 # Server Application Executable
-add_executable(rtp_streamer_server
-    main.cpp
+set(SERVER_APP_SOURCES main.cpp)
+
+if(WIN32)
+    list(APPEND SERVER_APP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/assets/server_icon.rc")
+endif()
+
+qt_add_executable(rtp_streamer_server
+    ${SERVER_APP_SOURCES}
+)
+
+qt_add_resources(rtp_streamer_server "server_app_icons"
+    PREFIX "/app/server"
+    FILES
+        assets/server_icon.png
 )
 
 target_compile_features(rtp_streamer_server PUBLIC cxx_std_20)

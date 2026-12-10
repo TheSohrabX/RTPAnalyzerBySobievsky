@@ -28,8 +28,20 @@ add_subdirectory(gui)
 add_subdirectory(qml)
 
 # Client Application Executable
+set(CLIENT_APP_SOURCES main.cpp)
+
+if(WIN32)
+    list(APPEND CLIENT_APP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/assets/client_icon.rc")
+endif()
+
 qt_add_executable(rtp_streamer_client
-    main.cpp
+    ${CLIENT_APP_SOURCES}
+)
+
+qt_add_resources(rtp_streamer_client "client_app_icons"
+    PREFIX "/app/client"
+    FILES
+        assets/client_icon.png
 )
 
 target_compile_features(rtp_streamer_client PUBLIC cxx_std_20)

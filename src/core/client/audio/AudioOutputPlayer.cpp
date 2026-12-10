@@ -14,7 +14,7 @@ namespace {
 
 constexpr int kOutputSampleRate = 48'000;
 constexpr int kOutputChannels = 2;
-constexpr int kOutputBufferBytes = (kOutputSampleRate * kOutputChannels * 2 * 40) / 1000;
+constexpr int kOutputBufferBytes = (kOutputSampleRate * kOutputChannels * 2 * 120) / 1000;
 
 } // namespace
 
@@ -65,6 +65,10 @@ void AudioOutputPlayer::writePcm(const std::vector<uint8_t>& pcmBytes) {
     }
 
     m_peakLevel = computePeakLevel(pcmBytes);
+
+    if (m_sink && m_sink->state() == QAudio::StoppedState && m_sink->error() != QAudio::NoError) {
+        start();
+    }
 
     if (m_outputDevice) {
         m_outputDevice->write(reinterpret_cast<const char*>(pcmBytes.data()), static_cast<qint64>(pcmBytes.size()));

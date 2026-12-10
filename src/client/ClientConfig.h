@@ -8,6 +8,7 @@ namespace app::client {
 
 /// Configuration parameters for a client RTP/RTCP reception session.
 struct ClientConfig {
+    QString serverHost{"127.0.0.1"};
     quint16 videoPort{5004};
     quint16 videoRtcpPort{5005};
     quint16 audioPort{5006};

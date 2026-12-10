@@ -1,4 +1,5 @@
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 
@@ -10,6 +11,7 @@ int main(int argc, char* argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("RTPStreamerClient"));
     app.setOrganizationName(QStringLiteral("AUT"));
+    app.setWindowIcon(QIcon(QStringLiteral(":/app/client/assets/client_icon.png")));
 
     QQmlApplicationEngine engine;
 

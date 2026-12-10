@@ -10,7 +10,7 @@ namespace {
 auto makeVp8DecoderParams(uint8_t pt) -> GstVideoDecoderParams {
     return GstVideoDecoderParams{
         .inputCaps = "application/x-rtp,media=video,clock-rate=90000,encoding-name=VP8,payload=" + std::to_string(pt),
-        .depayDecodeChain = "rtpvp8depay ! vp8dec"
+        .depayDecodeChain = "rtpvp8depay ! vp8dec threads=4"
     };
 }
 

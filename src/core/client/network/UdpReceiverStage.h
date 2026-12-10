@@ -3,7 +3,9 @@
 #include <cstdint>
 #include <memory>
 
+#include <QHostAddress>
 #include <QObject>
+#include <QString>
 #include <QUdpSocket>
 
 #include "RtpPacket.h"
@@ -14,6 +16,7 @@ namespace core::network {
 struct UdpReceiverConfig {
     quint16 listenPort{5004};
     int socketBufferBytes{4 * 1024 * 1024};
+    QString allowedSenderHost{};
 };
 
 /// Client-side UDP listener receiving and parsing RFC 3550 RTP datagrams.
@@ -48,10 +51,14 @@ private slots:
     void onReadyRead();
 
 private:
+    /// Checks whether incoming packet sender matches optional server IP filter.
+    [[nodiscard]] auto matchesAllowedSender(const QHostAddress& sender) const noexcept -> bool;
+
     /// Returns monotonic steady-clock arrival timestamp in microseconds.
     [[nodiscard]] static auto currentSteadyUs() noexcept -> uint64_t;
 
     UdpReceiverConfig m_config{};
+    QHostAddress m_allowedSender{};
     std::unique_ptr<QUdpSocket> m_socket{nullptr};
 };
 

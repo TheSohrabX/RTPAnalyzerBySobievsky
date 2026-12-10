@@ -6,11 +6,11 @@ namespace core::video {
 
 namespace {
 
-/// Builds GStreamer parameters for H.264 RTP depayloading and decoding.
+/// Builds GStreamer parameters for low-latency H.264 RTP depayloading and decoding.
 auto makeH264DecoderParams(uint8_t pt) -> GstVideoDecoderParams {
     return GstVideoDecoderParams{
         .inputCaps = "application/x-rtp,media=video,clock-rate=90000,encoding-name=H264,payload=" + std::to_string(pt),
-        .depayDecodeChain = "rtph264depay ! h264parse ! avdec_h264"
+        .depayDecodeChain = "rtph264depay ! h264parse ! avdec_h264 max-threads=1"
     };
 }
 

@@ -7,6 +7,7 @@
 
 #include <QHostAddress>
 #include <QObject>
+#include <QString>
 #include <QUdpSocket>
 
 #include "RtcpPacket.h"
@@ -17,6 +18,7 @@ namespace core::network {
 struct RtcpReceiverConfig {
     uint32_t receiverSsrc{654321};
     quint16 listenPort{5005};
+    QString allowedSenderHost{};
 };
 
 /// Client-side RTCP session receiving SRs, sending RRs, and anchoring E2E latency.
@@ -70,6 +72,9 @@ private slots:
     void onReadyRead();
 
 private:
+    /// Checks whether incoming RTCP sender matches optional server IP filter.
+    [[nodiscard]] auto matchesAllowedSender(const QHostAddress& sender) const noexcept -> bool;
+
     /// Converts 64-bit NTP timestamp to Unix epoch microseconds.
     [[nodiscard]] static auto ntpToWallTimeUs(uint32_t ntpMsw, uint32_t ntpLsw) noexcept -> uint64_t;
 
@@ -80,6 +85,7 @@ private:
     [[nodiscard]] static auto currentSteadyUs() noexcept -> uint64_t;
 
     RtcpReceiverConfig m_config{};
+    QHostAddress m_allowedSender{};
     std::unique_ptr<QUdpSocket> m_socket{nullptr};
 
     QHostAddress m_lastSenderAddress{};

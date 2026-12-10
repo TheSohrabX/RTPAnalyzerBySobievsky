@@ -8,9 +8,30 @@
 
 namespace core::network {
 
+namespace {
+
+/// Parses optional server IP filter string (empty, "*", or "0.0.0.0" accepts any host).
+auto parseAllowedSenderHost(const QString& rawHost) -> QHostAddress {
+    const QString trimmed = rawHost.trimmed();
+
+    if (trimmed.isEmpty() || trimmed == QStringLiteral("*") || trimmed == QStringLiteral("0.0.0.0")) {
+        return {};
+    }
+
+    if (trimmed.compare(QStringLiteral("localhost"), Qt::CaseInsensitive) == 0) {
+        return QHostAddress::LocalHost;
+    }
+
+    return QHostAddress{trimmed};
+}
+
+} // namespace
+
 /// Constructs UDP receiver stage with port configuration.
 UdpReceiverStage::UdpReceiverStage(UdpReceiverConfig config, QObject* parent)
-    : QObject{parent}, m_config{config} {
+    : QObject{parent},
+      m_config{std::move(config)},
+      m_allowedSender{parseAllowedSenderHost(m_config.allowedSenderHost)} {
 }
 
 /// Destructor stops listening and releases socket.
@@ -63,9 +84,10 @@ void UdpReceiverStage::onReadyRead() {
         }
 
         std::vector<uint8_t> raw(static_cast<size_t>(size));
-        const qint64 readLen = m_socket->readDatagram(reinterpret_cast<char*>(raw.data()), size);
+        QHostAddress senderAddr{};
+        const qint64 readLen = m_socket->readDatagram(reinterpret_cast<char*>(raw.data()), size, &senderAddr);
 
-        if (readLen > 0) {
+        if (readLen > 0 && matchesAllowedSender(senderAddr)) {
             raw.resize(static_cast<size_t>(readLen));
             auto packet = RtpPacket::fromRawBytes(raw);
 
@@ -74,6 +96,15 @@ void UdpReceiverStage::onReadyRead() {
             }
         }
     }
+}
+
+/// Checks whether incoming packet sender matches optional server IP filter.
+auto UdpReceiverStage::matchesAllowedSender(const QHostAddress& sender) const noexcept -> bool {
+    if (m_allowedSender.isNull()) {
+        return true;
+    }
+
+    return sender.isEqual(m_allowedSender, QHostAddress::ConvertV4MappedToIPv4);
 }
 
 /// Returns monotonic steady-clock arrival timestamp in microseconds.

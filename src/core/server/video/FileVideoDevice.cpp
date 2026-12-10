@@ -55,9 +55,10 @@ auto FileVideoDevice::buildPipeline() -> bool {
     const auto uri = QUrl::fromLocalFile(m_config.filePath).toString().toStdString();
 
     const std::string pipeDesc = "uridecodebin uri=\"" + uri +
-                                 "\" ! videoconvert ! videoscale ! video/x-raw,format=RGB,width=" +
+                                 "\" ! videoconvert ! videoscale add-borders=true ! video/x-raw,format=RGB,width=" +
                                  std::to_string(m_config.width) + ",height=" + std::to_string(m_config.height) +
-                                 " ! appsink name=sink sync=true emit-signals=true max-buffers=3 drop=true";
+                                 ",pixel-aspect-ratio=1/1 ! appsink name=sink sync=true emit-signals=true "
+                                 "max-buffers=3 drop=true";
 
     GError* error{nullptr};
     m_pipeline = gst_parse_launch(pipeDesc.c_str(), &error);

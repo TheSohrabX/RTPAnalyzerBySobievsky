@@ -126,4 +126,13 @@ StudioCard {
             }
         }
     }
+
+    Text {
+        visible: card.controller.audioCodec === "PCMU"
+        Layout.fillWidth: true
+        text: qsTr("PCMU (ITU-T G.711 μ-law, PT 0) uses fixed 8 kHz mono 8-bit sampling (64 kbps) with no bitrate or quality profile options.")
+        color: StudioTheme.textMuted
+        font.pixelSize: 10
+        wrapMode: Text.WordWrap
+    }
 }

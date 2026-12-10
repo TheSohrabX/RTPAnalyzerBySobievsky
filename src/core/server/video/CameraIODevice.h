@@ -72,10 +72,19 @@ private:
     void initializeCamera();
 
     /// Re-Configures the camera with new resolution and frame rate.
-    void                  reconfigureCamera();
+    void reconfigureCamera();
 
-    /// Stores the latest complete raw frame in the buffer.
-    void storeLatestFrame(const QImage& img);
+    /// Copies packed RGB888 rows from an image into a contiguous byte buffer.
+    static void copyRgbRows(const QImage& rgb, char* dest) noexcept;
+
+    /// Extracts pending frame and target dimensions under mutex.
+    [[nodiscard]] auto takePendingFrame(int& targetW, int& targetH) -> QVideoFrame;
+
+    /// Converts and fits a pending QVideoFrame into target RGB888 dimensions.
+    [[nodiscard]] auto materializePendingFrame(char* data, qint64 maxSize) -> qint64;
+
+    /// Copies a packed RGB888 image into caller buffer, buffering any remainder.
+    [[nodiscard]] auto writeRgbImage(const QImage& rgb, char* data, qint64 maxSize) -> qint64;
 
     CameraDeviceConfig m_config{};
     QCamera* m_camera{nullptr};
@@ -83,6 +92,8 @@ private:
     QVideoSink* m_videoSink{nullptr};
 
     mutable std::mutex m_mutex{};
+    QVideoFrame m_pendingFrame{};
+    bool m_hasPendingFrame{false};
     QByteArray m_frameBuffer{};
 };
 

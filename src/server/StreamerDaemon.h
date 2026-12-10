@@ -101,8 +101,11 @@ private slots:
     /// Periodic statistics collection slot.
     void onTelemetryTimer();
 
-    /// Handles incoming RTCP Receiver Report feedback from client.
+    /// Handles incoming video RTCP Receiver Report feedback from client.
     void onRtcpFeedback(const core::network::RtcpFeedbackMetrics& feedback);
+
+    /// Handles incoming audio RTCP Receiver Report feedback from client.
+    void onAudioRtcpFeedback(const core::network::RtcpFeedbackMetrics& feedback);
 
 private:
     /// Creates and opens video input device at capture dimensions.
@@ -135,6 +138,9 @@ private:
     /// Appends one telemetry snapshot row to CSV logger if active.
     void logTelemetryRow(const StreamerTelemetry& telemetry);
 
+    /// Schedules a coalesced video encode step so audio and control events never starve.
+    void scheduleVideoFrame();
+
     /// Processing iteration on incoming video frames.
     void processVideoFrame();
 
@@ -143,8 +149,10 @@ private:
 
     StreamerConfig m_config{};
     std::atomic<bool> m_isStreaming{false};
+    std::atomic<bool> m_videoFramePending{false};
 
     std::unique_ptr<QIODevice> m_videoDevice{};
+    std::shared_ptr<core::video::VideoFrameCaptureStage> m_videoCaptureStage{};
     std::shared_ptr<core::video::DynamicVideoEncoderStage> m_videoEncoder{};
     std::unique_ptr<core::network::RtcpSenderSession> m_videoRtcp{};
     core::pipeline::Pipeline<QIODevice*, core::network::UdpSendSummary> m_videoPipeline{};
@@ -171,6 +179,7 @@ private:
     uint64_t m_lastAudioBytes{0};
     uint64_t m_telemetryTick{0};
     core::network::RtcpFeedbackMetrics m_lastFeedback{};
+    core::network::RtcpFeedbackMetrics m_lastAudioFeedback{};
 };
 
 } // namespace app::server

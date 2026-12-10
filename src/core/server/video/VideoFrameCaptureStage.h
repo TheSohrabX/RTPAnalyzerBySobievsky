@@ -55,6 +55,7 @@ public:
     /// Updates dynamic capture format without breaking pipeline.
     void updateFormat(const VideoFrameFormat& format) noexcept {
         m_config.format = format;
+        m_config.expectedFrameBytes = 0;
     }
 
     /// Retrieves current capture configuration.

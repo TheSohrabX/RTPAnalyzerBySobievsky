@@ -17,8 +17,12 @@ class StreamingClientController : public QObject {
 
     // clang-format off
     Q_PROPERTY(bool isListening READ isListening NOTIFY listeningStateChanged)
+    Q_PROPERTY(bool isBusy READ isBusy NOTIFY busyStateChanged)
+    Q_PROPERTY(QString busyMessage READ busyMessage NOTIFY busyStateChanged)
+    Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
     Q_PROPERTY(bool isCsvRecording READ isCsvRecording NOTIFY csvRecordingStateChanged)
     Q_PROPERTY(QVideoSink* videoSink READ videoSink WRITE setVideoSink NOTIFY videoSinkChanged)
+    Q_PROPERTY(QString serverHost READ serverHost WRITE setServerHost NOTIFY serverHostChanged)
     Q_PROPERTY(int videoPort READ videoPort WRITE setVideoPort NOTIFY videoPortChanged)
     Q_PROPERTY(int audioPort READ audioPort WRITE setAudioPort NOTIFY audioPortChanged)
     Q_PROPERTY(int jitterBufferMs READ jitterBufferMs WRITE setJitterBufferMs NOTIFY jitterBufferMsChanged)
@@ -30,6 +34,8 @@ class StreamingClientController : public QObject {
     Q_PROPERTY(double audioPacketLossPercent READ audioPacketLossPercent NOTIFY telemetryUpdated)
     Q_PROPERTY(double videoJitterMs READ videoJitterMs NOTIFY telemetryUpdated)
     Q_PROPERTY(double audioJitterMs READ audioJitterMs NOTIFY telemetryUpdated)
+    Q_PROPERTY(double videoBitrateKbps READ videoBitrateKbps NOTIFY telemetryUpdated)
+    Q_PROPERTY(double audioBitrateKbps READ audioBitrateKbps NOTIFY telemetryUpdated)
     Q_PROPERTY(double totalThroughputKbps READ totalThroughputKbps NOTIFY telemetryUpdated)
     Q_PROPERTY(double videoPacketRatePps READ videoPacketRatePps NOTIFY telemetryUpdated)
     Q_PROPERTY(double audioPacketRatePps READ audioPacketRatePps NOTIFY telemetryUpdated)
@@ -66,6 +72,15 @@ public:
     /// Returns true when actively receiving RTP streams.
     [[nodiscard]] auto isListening() const noexcept -> bool;
 
+    /// Returns true while client sockets and decoders are starting or stopping.
+    [[nodiscard]] auto isBusy() const noexcept -> bool;
+
+    /// Returns status label displayed on the global loading overlay.
+    [[nodiscard]] auto busyMessage() const noexcept -> QString;
+
+    /// Returns most recent validation or socket binding error message.
+    [[nodiscard]] auto lastError() const noexcept -> QString;
+
     /// Returns true when CSV metrics logging is active.
     [[nodiscard]] auto isCsvRecording() const noexcept -> bool;
 
@@ -74,6 +89,12 @@ public:
 
     /// Binds QML VideoOutput video sink for live frame presentation.
     void setVideoSink(QVideoSink* sink);
+
+    /// Returns configured remote server IP filter ("0.0.0.0" or empty accepts any).
+    [[nodiscard]] auto serverHost() const noexcept -> QString;
+
+    /// Sets remote server IP filter for multi-device streaming.
+    void setServerHost(const QString& host);
 
     /// Returns video RTP listen port.
     [[nodiscard]] auto videoPort() const noexcept -> int;
@@ -125,6 +146,12 @@ public:
 
     /// Returns audio RFC 3550 interarrival jitter in milliseconds.
     [[nodiscard]] auto audioJitterMs() const noexcept -> double;
+
+    /// Returns measured received video bitrate in kbps.
+    [[nodiscard]] auto videoBitrateKbps() const noexcept -> double;
+
+    /// Returns measured received audio bitrate in kbps.
+    [[nodiscard]] auto audioBitrateKbps() const noexcept -> double;
 
     /// Returns combined received throughput in kbps.
     [[nodiscard]] auto totalThroughputKbps() const noexcept -> double;
@@ -214,15 +241,27 @@ public slots:
     /// Clears diagnostic event log list.
     void clearEventLog();
 
+    /// Clears current UI error banner message.
+    void clearError();
+
 signals:
     /// Emitted when listening state changes.
     void listeningStateChanged();
+
+    /// Emitted when async startup or shutdown busy state changes.
+    void busyStateChanged();
+
+    /// Emitted when startup validation or socket error changes.
+    void lastErrorChanged();
 
     /// Emitted when CSV recording state changes.
     void csvRecordingStateChanged();
 
     /// Emitted when bound QVideoSink changes.
     void videoSinkChanged();
+
+    /// Emitted when configured server IP filter changes.
+    void serverHostChanged();
 
     /// Emitted when video RTP port changes.
     void videoPortChanged();

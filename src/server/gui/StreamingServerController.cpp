@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QPointer>
 #include <QThread>
 #include <QUrl>
 
@@ -171,16 +172,65 @@ public:
         };
     }
 
+    /// Enters global busy overlay state with descriptive status message.
+    void beginBusy(QString message) {
+        m_isBusy = true;
+        m_busyMessage = std::move(message);
+        emit m_parent->busyStateChanged();
+    }
+
+    /// Leaves global busy overlay state cleanly.
+    void endBusy() {
+        if (!m_isBusy) {
+            return;
+        }
+
+        m_isBusy = false;
+        m_busyMessage.clear();
+        emit m_parent->busyStateChanged();
+    }
+
     /// Starts streaming asynchronously on worker thread.
     void startStreaming() {
+        if (m_isBusy) {
+            return;
+        }
+
+        beginBusy(QStringLiteral("Initializing encoders, RTP payloaders & sockets..."));
         const auto config = buildConfig();
-        QMetaObject::invokeMethod(m_daemon, [daemon = m_daemon, config]() { daemon->start(config); },
-                                  Qt::QueuedConnection);
+        QPointer<StreamingServerController> guard{m_parent};
+
+        QMetaObject::invokeMethod(
+            m_daemon,
+            [daemon = m_daemon, config, guard, this]() {
+                daemon->start(config);
+
+                if (guard) {
+                    QMetaObject::invokeMethod(guard, [this]() { endBusy(); }, Qt::QueuedConnection);
+                }
+            },
+            Qt::QueuedConnection);
     }
 
     /// Stops streaming asynchronously on worker thread.
     void stopStreaming() {
-        QMetaObject::invokeMethod(m_daemon, "stop", Qt::QueuedConnection);
+        if (m_isBusy) {
+            return;
+        }
+
+        beginBusy(QStringLiteral("Stopping broadcast pipelines & closing sockets..."));
+        QPointer<StreamingServerController> guard{m_parent};
+
+        QMetaObject::invokeMethod(
+            m_daemon,
+            [daemon = m_daemon, guard, this]() {
+                daemon->stop();
+
+                if (guard) {
+                    QMetaObject::invokeMethod(guard, [this]() { endBusy(); }, Qt::QueuedConnection);
+                }
+            },
+            Qt::QueuedConnection);
     }
 
     /// Updates video bitrate live on worker thread.
@@ -266,6 +316,8 @@ public:
     app::server::StreamerDaemon* m_daemon{nullptr};
 
     bool m_isStreaming{false};
+    bool m_isBusy{false};
+    QString m_busyMessage{};
     bool m_isCsvRecording{false};
     QString m_destinationHost{"127.0.0.1"};
     int m_videoPort{5004};
@@ -297,6 +349,16 @@ StreamingServerController::~StreamingServerController() = default;
 /// Checks if currently streaming.
 auto StreamingServerController::isStreaming() const noexcept -> bool {
     return m_impl->m_isStreaming;
+}
+
+/// Checks if server is starting or stopping pipelines asynchronously.
+auto StreamingServerController::isBusy() const noexcept -> bool {
+    return m_impl->m_isBusy;
+}
+
+/// Returns status label displayed on the global loading overlay.
+auto StreamingServerController::busyMessage() const noexcept -> QString {
+    return m_impl->m_busyMessage;
 }
 
 /// Checks if CSV telemetry logging is active.
@@ -575,9 +637,19 @@ auto StreamingServerController::remoteLossPercent() const noexcept -> double {
     return m_impl->m_telemetry.remoteLossPercent;
 }
 
-/// Gets remote interarrival jitter in ms reported via RTCP RR.
+/// Gets remote interarrival jitter in ms reported via video RTCP RR.
 auto StreamingServerController::remoteJitterMs() const noexcept -> double {
     return m_impl->m_telemetry.remoteJitterMs;
+}
+
+/// Gets remote packet loss percentage reported via audio RTCP RR.
+auto StreamingServerController::audioRemoteLossPercent() const noexcept -> double {
+    return m_impl->m_telemetry.audioRemoteLossPercent;
+}
+
+/// Gets remote interarrival jitter in ms reported via audio RTCP RR.
+auto StreamingServerController::audioRemoteJitterMs() const noexcept -> double {
+    return m_impl->m_telemetry.audioRemoteJitterMs;
 }
 
 /// Gets round-trip time in ms computed from RTCP SR/RR.

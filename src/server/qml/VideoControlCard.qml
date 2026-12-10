@@ -88,11 +88,12 @@ StudioCard {
             Text { text: qsTr("Resolution (Live)"); color: StudioTheme.textSecondary; font.pixelSize: StudioTheme.fontCaption }
             StudioSegmentedBar {
                 Layout.fillWidth: true
-                model: ["640x480", "1280x720"]
-                currentIndex: card.controller.videoWidth >= 1280 ? 1 : 0
+                model: ["480p", "720p", "1080p"]
+                currentIndex: card.controller.videoWidth >= 1920 ? 2 : (card.controller.videoWidth >= 1280 ? 1 : 0)
                 accentColor: StudioTheme.accentVideo
                 onSelected: (idx) => {
-                    if (idx === 1) card.controller.setVideoResolution(1280, 720)
+                    if (idx === 2) card.controller.setVideoResolution(1920, 1080)
+                    else if (idx === 1) card.controller.setVideoResolution(1280, 720)
                     else card.controller.setVideoResolution(640, 480)
                 }
             }
@@ -152,7 +153,7 @@ StudioCard {
         StudioSlider {
             Layout.fillWidth: true
             from: 500
-            to: 6000
+            to: 8000
             stepSize: 100
             value: card.controller.videoBitrate
             accentColor: StudioTheme.accentVideo

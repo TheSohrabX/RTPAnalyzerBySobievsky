@@ -15,18 +15,17 @@ MicrophoneIODevice::~MicrophoneIODevice() {
 
 /// Starts microphone capture.
 auto MicrophoneIODevice::open(OpenMode mode) -> bool {
-    if (mode != QIODevice::ReadOnly) {
+    if (mode != QIODevice::ReadOnly || !m_audioSource) {
         return false;
     }
 
-    if (m_audioSource) {
-        m_sourceDevice = m_audioSource->start();
+    m_sourceDevice = m_audioSource->start();
 
-        if (m_sourceDevice) {
-            connect(m_sourceDevice, &QIODevice::readyRead, this, &MicrophoneIODevice::handleAudioChunk);
-        }
+    if (!m_sourceDevice) {
+        return false;
     }
 
+    connect(m_sourceDevice, &QIODevice::readyRead, this, &MicrophoneIODevice::handleAudioChunk);
     return QIODevice::open(mode);
 }
 
@@ -37,10 +36,10 @@ void MicrophoneIODevice::handleAudioChunk() {
     if (!chunk.isEmpty()) {
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            const auto maxAllowed = static_cast<qsizetype>(m_config.expectedFrameBytes() * 3);
+            const auto maxAllowed = static_cast<qsizetype>(m_config.expectedFrameBytes() * 15);
 
             if (m_audioBuffer.size() > maxAllowed) {
-                m_audioBuffer.clear();
+                m_audioBuffer.remove(0, m_audioBuffer.size() - maxAllowed);
             }
 
             m_audioBuffer.append(chunk);
@@ -99,12 +98,17 @@ auto MicrophoneIODevice::writeData(const char*, qint64) -> qint64 {
 /// Initializes QAudioSource with format.
 void MicrophoneIODevice::initializeAudioSource() {
     const auto defaultAudioInput = QMediaDevices::defaultAudioInput();
+
+    if (defaultAudioInput.isNull()) {
+        return;
+    }
+
     QAudioFormat format;
     format.setSampleRate(static_cast<int>(m_config.sampleRate));
     format.setChannelCount(static_cast<int>(m_config.channelCount));
     format.setSampleFormat(QAudioFormat::Int16);
-
     m_audioSource = new QAudioSource(defaultAudioInput, format, this);
+    m_audioSource->setBufferSize(static_cast<qsizetype>(m_config.expectedFrameBytes() * 10));
 }
 
 } // namespace core::audio

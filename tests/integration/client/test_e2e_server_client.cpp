@@ -85,6 +85,8 @@ int main(int argc, char* argv[]) {
     assert(decodedVideoFrames > 0);
     assert(latestClientTel.totalVideoPackets > 0);
     assert(latestClientTel.totalAudioPackets > 0);
+    assert(latestClientTel.videoThroughputKbps > 0.0);
+    assert(latestClientTel.audioThroughputKbps > 0.0);
     assert(latestClientTel.rtcpSrReceived > 0);
 
     // Phase 2: Live dynamic resolution, FPS, bitrate, codec, and jitter buffer switches

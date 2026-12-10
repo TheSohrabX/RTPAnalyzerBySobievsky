@@ -21,6 +21,8 @@ int main(int argc, char* argv[]) {
     assert(controller.videoBitrate() == 2000);
     assert(controller.audioCodec() == "Opus");
     assert(controller.audioBitrate() == 64);
+    assert(controller.audioRemoteLossPercent() == 0.0);
+    assert(controller.audioRemoteJitterMs() == 0.0);
 
     // Bundled benchmark/sample files should auto-populate cleanly
     assert(!controller.videoFilePath().isEmpty());
@@ -33,16 +35,33 @@ int main(int argc, char* argv[]) {
     controller.setVideoFilePath("C:/non_existent_acn1_missing_video.mp4");
     assert(!controller.videoFileExists());
     controller.startStreaming();
+    assert(controller.isBusy());
 
-    for (int i = 0; i < 20 && controller.lastError().isEmpty(); ++i) {
+    for (int i = 0; i < 40 && (controller.isBusy() || controller.lastError().isEmpty()); ++i) {
         app.processEvents();
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
 
+    assert(!controller.isBusy());
     assert(!controller.isStreaming());
     assert(!controller.lastError().isEmpty());
     controller.clearError();
     assert(controller.lastError().isEmpty());
+
+    // Destination IP 0.0.0.0 must be rejected with clear error
+    controller.setDestinationHost("0.0.0.0");
+    controller.startStreaming();
+
+    for (int i = 0; i < 40 && (controller.isBusy() || controller.lastError().isEmpty()); ++i) {
+        app.processEvents();
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+
+    assert(!controller.isBusy());
+    assert(!controller.isStreaming());
+    assert(!controller.lastError().isEmpty());
+    controller.clearError();
+    controller.setDestinationHost("127.0.0.1");
 
     // Test setters and signal emission
     bool hostChanged = false;
@@ -82,13 +101,15 @@ int main(int argc, char* argv[]) {
     QObject::connect(&controller, &app::gui::StreamingServerController::streamingStateChanged,
                      [&stateChanged]() { stateChanged = true; });
     controller.startStreaming();
+    assert(controller.isBusy());
 
     // Process event loop until worker thread initializes and signals streaming active
-    for (int i = 0; i < 40 && !controller.isStreaming(); ++i) {
+    for (int i = 0; i < 60 && (controller.isBusy() || !controller.isStreaming()); ++i) {
         app.processEvents();
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
 
+    assert(!controller.isBusy());
     assert(controller.isStreaming());
     assert(stateChanged);
 
@@ -100,12 +121,14 @@ int main(int argc, char* argv[]) {
 
     // Stop streaming
     controller.stopStreaming();
+    assert(controller.isBusy());
 
-    for (int i = 0; i < 40 && controller.isStreaming(); ++i) {
+    for (int i = 0; i < 60 && (controller.isBusy() || controller.isStreaming()); ++i) {
         app.processEvents();
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
 
+    assert(!controller.isBusy());
     assert(!controller.isStreaming());
 
     std::cout << "Unit test for StreamingServerController passed successfully!" << std::endl;

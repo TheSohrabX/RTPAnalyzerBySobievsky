@@ -109,17 +109,23 @@ StudioCard {
         StudioMetricTile {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            label: qsTr("RTCP Remote Loss")
-            value: panel.controller.remoteLossPercent.toFixed(2)
+            label: qsTr("RTCP Remote Loss (V / A)")
+            value: qsTr("%1 / %2")
+                   .arg(panel.controller.remoteLossPercent.toFixed(1))
+                   .arg(panel.controller.audioRemoteLossPercent.toFixed(1))
             unit: "%"
-            accentColor: panel.controller.remoteLossPercent > 0.5 ? StudioTheme.danger : StudioTheme.success
+            accentColor: (panel.controller.remoteLossPercent > 0.5 || panel.controller.audioRemoteLossPercent > 0.5)
+                         ? StudioTheme.danger
+                         : StudioTheme.success
         }
 
         StudioMetricTile {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            label: qsTr("RTCP Remote Jitter")
-            value: panel.controller.remoteJitterMs.toFixed(2)
+            label: qsTr("RTCP Remote Jitter (V / A)")
+            value: qsTr("%1 / %2")
+                   .arg(panel.controller.remoteJitterMs.toFixed(1))
+                   .arg(panel.controller.audioRemoteJitterMs.toFixed(1))
             unit: "ms"
             accentColor: StudioTheme.warning
         }

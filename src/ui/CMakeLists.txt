@@ -19,6 +19,7 @@ qt_add_qml_module(app_ui
         StudioSwitch.qml
         StudioMetricTile.qml
         StudioStatusPill.qml
+        StudioLoadingOverlay.qml
 )
 
 target_compile_features(app_ui PUBLIC cxx_std_20)

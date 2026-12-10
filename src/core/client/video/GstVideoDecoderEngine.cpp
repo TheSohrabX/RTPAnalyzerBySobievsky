@@ -10,7 +10,7 @@ namespace core::video {
 
 namespace {
 
-constexpr GstClockTime kMarkerPullTimeoutNs = 20 * GST_MSECOND;
+constexpr GstClockTime kMarkerPullTimeoutNs = 5 * GST_MSECOND;
 
 /// Safely unreferences and clears a GStreamer element handle.
 template <typename T>
@@ -111,8 +111,8 @@ void GstVideoDecoderEngine::buildPipeline(const GstVideoDecoderParams& params) {
 
     const std::string desc = "appsrc name=src is-live=true do-timestamp=true format=time caps=" + params.inputCaps +
                              " ! " + params.depayDecodeChain +
-                             " ! videoconvert ! video/x-raw,format=RGBA ! appsink name=sink emit-signals=false "
-                             "sync=false drop=true max-buffers=4";
+                             " ! videoconvert n-threads=4 ! video/x-raw,format=RGBA ! appsink name=sink "
+                             "emit-signals=false sync=false drop=true max-buffers=1";
 
     GError* error{nullptr};
     m_pipeline = gst_parse_launch(desc.c_str(), &error);

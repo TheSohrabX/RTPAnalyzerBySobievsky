@@ -41,10 +41,21 @@ public:
 
             if (active) {
                 m_sampleTick = 0;
+
+                if (!m_lastError.isEmpty()) {
+                    m_lastError.clear();
+                    emit m_parent->lastErrorChanged();
+                }
             }
 
             emit m_parent->listeningStateChanged();
         });
+
+        QObject::connect(m_daemon, &app::client::ClientDaemon::errorOccurred, m_parent,
+                         [this](const QString& message) {
+                             m_lastError = message;
+                             emit m_parent->lastErrorChanged();
+                         });
 
         QObject::connect(m_daemon, &app::client::ClientDaemon::csvRecordingStateChanged, m_parent,
                          [this](bool active) {
@@ -91,9 +102,34 @@ public:
         m_workerThread.wait();
     }
 
+    /// Enters global busy overlay state with descriptive status message.
+    void beginBusy(QString message) {
+        m_isBusy = true;
+        m_busyMessage = std::move(message);
+        emit m_parent->busyStateChanged();
+    }
+
+    /// Leaves global busy overlay state cleanly.
+    void endBusy() {
+        if (!m_isBusy) {
+            return;
+        }
+
+        m_isBusy = false;
+        m_busyMessage.clear();
+        emit m_parent->busyStateChanged();
+    }
+
     /// Starts listening asynchronously on worker thread.
     void startListening() {
+        if (m_isBusy) {
+            return;
+        }
+
+        beginBusy(QStringLiteral("Binding RTP/RTCP sockets, jitter buffers & decoders..."));
+
         const app::client::ClientConfig cfg{
+            .serverHost = m_serverHost.trimmed(),
             .videoPort = static_cast<quint16>(m_videoPort),
             .videoRtcpPort = static_cast<quint16>(m_videoPort + 1),
             .audioPort = static_cast<quint16>(m_audioPort),
@@ -103,12 +139,44 @@ public:
             .enableAudioPlayback = true
         };
 
-        QMetaObject::invokeMethod(m_daemon, [daemon = m_daemon, cfg]() { daemon->start(cfg); }, Qt::QueuedConnection);
+        QPointer<StreamingClientController> guard{m_parent};
+        const float initialVol = static_cast<float>(m_audioVolume);
+        const bool initialMuted = m_audioMuted;
+
+        QMetaObject::invokeMethod(
+            m_daemon,
+            [daemon = m_daemon, cfg, initialVol, initialMuted, guard, this]() {
+                if (daemon->start(cfg)) {
+                    daemon->setAudioVolume(initialVol);
+                    daemon->setAudioMuted(initialMuted);
+                }
+
+                if (guard) {
+                    QMetaObject::invokeMethod(guard, [this]() { endBusy(); }, Qt::QueuedConnection);
+                }
+            },
+            Qt::QueuedConnection);
     }
 
     /// Stops listening asynchronously on worker thread.
     void stopListening() {
-        QMetaObject::invokeMethod(m_daemon, "stop", Qt::QueuedConnection);
+        if (m_isBusy) {
+            return;
+        }
+
+        beginBusy(QStringLiteral("Closing RTP/RTCP sockets & releasing decoders..."));
+        QPointer<StreamingClientController> guard{m_parent};
+
+        QMetaObject::invokeMethod(
+            m_daemon,
+            [daemon = m_daemon, guard, this]() {
+                daemon->stop();
+
+                if (guard) {
+                    QMetaObject::invokeMethod(guard, [this]() { endBusy(); }, Qt::QueuedConnection);
+                }
+            },
+            Qt::QueuedConnection);
     }
 
     /// Resizes jitter buffer live on worker thread.
@@ -164,7 +232,11 @@ public:
     QPointer<QVideoSink> m_videoSink{};
 
     bool m_isListening{false};
+    bool m_isBusy{false};
+    QString m_busyMessage{};
+    QString m_lastError{};
     bool m_isCsvRecording{false};
+    QString m_serverHost{"127.0.0.1"};
     int m_videoPort{5004};
     int m_audioPort{5006};
     int m_jitterBufferMs{100};
@@ -189,6 +261,21 @@ auto StreamingClientController::isListening() const noexcept -> bool {
     return m_impl->m_isListening;
 }
 
+/// Returns true while client sockets and decoders are starting or stopping.
+auto StreamingClientController::isBusy() const noexcept -> bool {
+    return m_impl->m_isBusy;
+}
+
+/// Returns status label displayed on the global loading overlay.
+auto StreamingClientController::busyMessage() const noexcept -> QString {
+    return m_impl->m_busyMessage;
+}
+
+/// Returns most recent validation or socket binding error message.
+auto StreamingClientController::lastError() const noexcept -> QString {
+    return m_impl->m_lastError;
+}
+
 /// Returns true when CSV metrics logging is active.
 auto StreamingClientController::isCsvRecording() const noexcept -> bool {
     return m_impl->m_isCsvRecording;
@@ -204,6 +291,19 @@ void StreamingClientController::setVideoSink(QVideoSink* sink) {
     if (m_impl->m_videoSink.data() != sink) {
         m_impl->m_videoSink = sink;
         emit videoSinkChanged();
+    }
+}
+
+/// Returns configured remote server IP filter ("0.0.0.0" or empty accepts any).
+auto StreamingClientController::serverHost() const noexcept -> QString {
+    return m_impl->m_serverHost;
+}
+
+/// Sets remote server IP filter for multi-device streaming.
+void StreamingClientController::setServerHost(const QString& host) {
+    if (m_impl->m_serverHost != host) {
+        m_impl->m_serverHost = host;
+        emit serverHostChanged();
     }
 }
 
@@ -308,6 +408,16 @@ auto StreamingClientController::videoJitterMs() const noexcept -> double {
 /// Returns audio RFC 3550 interarrival jitter in milliseconds.
 auto StreamingClientController::audioJitterMs() const noexcept -> double {
     return m_impl->m_telemetry.audioJitterMs;
+}
+
+/// Returns measured received video bitrate in kbps.
+auto StreamingClientController::videoBitrateKbps() const noexcept -> double {
+    return m_impl->m_telemetry.videoThroughputKbps;
+}
+
+/// Returns measured received audio bitrate in kbps.
+auto StreamingClientController::audioBitrateKbps() const noexcept -> double {
+    return m_impl->m_telemetry.audioThroughputKbps;
 }
 
 /// Returns combined received throughput in kbps.
@@ -454,6 +564,14 @@ void StreamingClientController::stopCsvRecording() {
 void StreamingClientController::clearEventLog() {
     m_impl->m_eventLog.clear();
     emit eventLogChanged();
+}
+
+/// Clears current UI error banner message.
+void StreamingClientController::clearError() {
+    if (!m_impl->m_lastError.isEmpty()) {
+        m_impl->m_lastError.clear();
+        emit lastErrorChanged();
+    }
 }
 
 } // namespace app::gui

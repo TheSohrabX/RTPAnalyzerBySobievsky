@@ -5,6 +5,7 @@
 #include <iomanip>
 #include <sstream>
 
+#include <QHostAddress>
 #include <QTime>
 #include <QVideoFrameFormat>
 
@@ -20,8 +21,8 @@ constexpr int kTelemetryIntervalMs = 1000;
 constexpr const char* kClientCsvHeader =
     "tick_s,buffer_target_ms,video_codec,video_pt,video_res,audio_codec,audio_pt,"
     "e2e_latency_ms,video_loss_pct,audio_loss_pct,video_jitter_ms,audio_jitter_ms,"
-    "throughput_kbps,video_pps,audio_pps,buf_occ_ms,buf_occ_pct,buf_pkts,"
-    "buf_underflows,buf_late_drops,buf_reordered,rendered_fps,client_cpu_pct";
+    "throughput_kbps,video_kbps,audio_kbps,video_pps,audio_pps,buf_occ_ms,buf_occ_pct,"
+    "buf_pkts,buf_underflows,buf_late_drops,buf_reordered,rendered_fps,client_cpu_pct";
 
 /// Converts VideoCodecType enum to concise display name.
 auto videoCodecLabel(core::video::VideoCodecType codec) -> QString {
@@ -31,6 +32,30 @@ auto videoCodecLabel(core::video::VideoCodecType codec) -> QString {
 /// Converts AudioCodecType enum to concise display name.
 auto audioCodecLabel(core::audio::AudioCodecType codec) -> QString {
     return (codec == core::audio::AudioCodecType::Pcmu) ? QStringLiteral("PCMU") : QStringLiteral("Opus");
+}
+
+/// Validates optional server IP string (empty, "*", "0.0.0.0", "localhost", or IP literal).
+auto isValidServerHost(const QString& rawHost) -> bool {
+    const QString trimmed = rawHost.trimmed();
+
+    if (trimmed.isEmpty() || trimmed == QStringLiteral("*") || trimmed == QStringLiteral("0.0.0.0") ||
+        trimmed.compare(QStringLiteral("localhost"), Qt::CaseInsensitive) == 0) {
+        return true;
+    }
+
+    QHostAddress parsed{};
+    return parsed.setAddress(trimmed);
+}
+
+/// Returns human-readable display label for configured server host filter.
+auto serverHostLabel(const QString& rawHost) -> QString {
+    const QString trimmed = rawHost.trimmed();
+
+    if (trimmed.isEmpty() || trimmed == QStringLiteral("*") || trimmed == QStringLiteral("0.0.0.0")) {
+        return QStringLiteral("Any");
+    }
+
+    return trimmed;
 }
 
 } // namespace
@@ -73,14 +98,31 @@ auto ClientDaemon::start(const ClientConfig& config) -> bool {
     m_loggedSrAnchor = false;
     m_cpuMonitor.reset();
 
+    if (!isValidServerHost(m_config.serverHost)) {
+        emit errorOccurred(
+            QStringLiteral("Invalid Server IP '%1'. Enter an IPv4 address (e.g. 192.168.1.10) or 0.0.0.0 for any.")
+                .arg(m_config.serverHost));
+
+        return false;
+    }
+
     if (!initializeMediaSessions()) {
+        emit errorOccurred(
+            QStringLiteral("Could not bind UDP ports %1/%2/%3/%4. Check if another client is using them.")
+                .arg(m_config.videoPort)
+                .arg(m_config.videoRtcpPort)
+                .arg(m_config.audioPort)
+                .arg(m_config.audioRtcpPort));
+
         stop();
         return false;
     }
 
     startTimers();
     m_isListening.store(true);
-    emitEvent(QStringLiteral("Listening on Video:%1/%2 Audio:%3/%4 (Buffer=%5 ms)")
+
+    emitEvent(QStringLiteral("Listening (Server=%1) on Video:%2/%3 Audio:%4/%5 (Buffer=%6 ms)")
+                  .arg(serverHostLabel(m_config.serverHost))
                   .arg(m_config.videoPort)
                   .arg(m_config.videoRtcpPort)
                   .arg(m_config.audioPort)
@@ -94,7 +136,7 @@ auto ClientDaemon::start(const ClientConfig& config) -> bool {
 /// Initializes video and audio UDP sockets, RTCP sessions, buffers, and decoders.
 auto ClientDaemon::initializeMediaSessions() -> bool {
     m_videoBuffer = std::make_unique<core::network::JitterBufferStage>(
-        core::network::JitterBufferConfig{m_config.jitterBufferMs, 90000, 33, 512, m_config.flushOnCodecSwitch});
+        core::network::JitterBufferConfig{m_config.jitterBufferMs, 90000, 33, 1024, m_config.flushOnCodecSwitch});
 
     m_audioBuffer = std::make_unique<core::network::JitterBufferStage>(
         core::network::JitterBufferConfig{m_config.jitterBufferMs, 48000, 20, 256, m_config.flushOnCodecSwitch});
@@ -116,16 +158,16 @@ auto ClientDaemon::initializeMediaSessions() -> bool {
     });
 
     m_videoReceiver = std::make_unique<core::network::UdpReceiverStage>(
-        core::network::UdpReceiverConfig{m_config.videoPort}, this);
+        core::network::UdpReceiverConfig{m_config.videoPort, 4 * 1024 * 1024, m_config.serverHost}, this);
 
     m_audioReceiver = std::make_unique<core::network::UdpReceiverStage>(
-        core::network::UdpReceiverConfig{m_config.audioPort}, this);
+        core::network::UdpReceiverConfig{m_config.audioPort, 4 * 1024 * 1024, m_config.serverHost}, this);
 
     m_videoRtcp = std::make_unique<core::network::RtcpReceiverSession>(
-        core::network::RtcpReceiverConfig{kClientVideoRtcpSsrc, m_config.videoRtcpPort}, this);
+        core::network::RtcpReceiverConfig{kClientVideoRtcpSsrc, m_config.videoRtcpPort, m_config.serverHost}, this);
 
     m_audioRtcp = std::make_unique<core::network::RtcpReceiverSession>(
-        core::network::RtcpReceiverConfig{kClientAudioRtcpSsrc, m_config.audioRtcpPort}, this);
+        core::network::RtcpReceiverConfig{kClientAudioRtcpSsrc, m_config.audioRtcpPort, m_config.serverHost}, this);
 
     connect(m_videoReceiver.get(), &core::network::UdpReceiverStage::rtpPacketReceived, this,
             &ClientDaemon::onVideoRtpReceived);
@@ -273,19 +315,19 @@ void ClientDaemon::onAudioRtpReceived(const core::network::RtpPacket& packet, si
     }
 }
 
-/// Drains ready video and audio packets from jitter buffers at 5 ms cadence.
+/// Drains ready audio and video packets from jitter buffers at 5 ms cadence.
 void ClientDaemon::onPlayoutTick() {
     const uint64_t nowUs = currentSteadyUs();
-
-    if (m_videoBuffer) {
-        for (auto& pkt : m_videoBuffer->popReady(nowUs)) {
-            decodeVideoPacket(std::move(pkt), nowUs);
-        }
-    }
 
     if (m_audioBuffer) {
         for (auto& pkt : m_audioBuffer->popReady(nowUs)) {
             decodeAudioPacket(std::move(pkt));
+        }
+    }
+
+    if (m_videoBuffer) {
+        for (auto& pkt : m_videoBuffer->popReady(nowUs)) {
+            decodeVideoPacket(std::move(pkt), nowUs);
         }
     }
 }
@@ -448,10 +490,11 @@ void ClientDaemon::logTelemetryRow(const ClientTelemetry& t) {
         << t.activeVideoCodec.toStdString() << ',' << static_cast<int>(t.activeVideoPt) << ',' << t.videoWidth << 'x'
         << t.videoHeight << ',' << t.activeAudioCodec.toStdString() << ',' << static_cast<int>(t.activeAudioPt) << ','
         << t.endToEndLatencyMs << ',' << t.videoPacketLossPercent << ',' << t.audioPacketLossPercent << ','
-        << t.videoJitterMs << ',' << t.audioJitterMs << ',' << t.totalThroughputKbps << ',' << t.videoPacketRatePps
-        << ',' << t.audioPacketRatePps << ',' << t.bufferOccupancyMs << ',' << t.bufferOccupancyPercent << ','
-        << t.bufferQueuedPackets << ',' << t.bufferUnderflowCount << ',' << t.bufferLateDropCount << ','
-        << t.bufferReorderedCount << ',' << t.renderedVideoFps << ',' << t.clientCpuPercent;
+        << t.videoJitterMs << ',' << t.audioJitterMs << ',' << t.totalThroughputKbps << ',' << t.videoThroughputKbps
+        << ',' << t.audioThroughputKbps << ',' << t.videoPacketRatePps << ',' << t.audioPacketRatePps << ','
+        << t.bufferOccupancyMs << ',' << t.bufferOccupancyPercent << ',' << t.bufferQueuedPackets << ','
+        << t.bufferUnderflowCount << ',' << t.bufferLateDropCount << ',' << t.bufferReorderedCount << ','
+        << t.renderedVideoFps << ',' << t.clientCpuPercent;
 
     m_csvLogger.writeRow(oss.str());
 }
